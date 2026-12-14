@@ -841,7 +841,7 @@ internal fun String.normalizeForComparison(): String {
     return sb.toString()
 }
 
-internal fun isSameLyricsText(
+fun isSameLyricsText(
     a: String?,
     b: String?,
 ): Boolean {

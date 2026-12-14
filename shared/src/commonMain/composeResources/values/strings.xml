@@ -1373,6 +1373,9 @@
     <string name="android_auto_voice_search_prefer_song">Prefer song</string>
     <!-- Translators: Option label for preferring the artist when a voice query matches both a song and an artist. -->
     <string name="android_auto_voice_search_prefer_artist">Prefer artist</string>
+    <!-- Translators: Current lyric line on the Android Auto lyrics page. %1$s is the lyric text. -->
+    <string name="android_auto_lyrics_current_line">♪ %1$s</string>
+    <string name="android_auto_lyrics_blank_line" translatable="false">🎵</string>
     <!-- Translators: Label for my top 100 in the multiple app screens. -->
     <string name="my_top_100">My top 100</string>
     <!-- Translators: Confirmation message about uploaded playlist name in the multiple app screens. -->

@@ -144,6 +144,7 @@ import com.metrolist.shared.playback.isMediaTransportFailure
 import com.metrolist.shared.playback.observePlaybackCheckpoints
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
 import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
+import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.scrobble.ScrobbleManager
 import com.metrolist.shared.scrobble.ScrobbleSessions
 import com.metrolist.shared.settings.AutomotiveSongPlaybackMode
@@ -229,6 +230,11 @@ private const val QUEUE_RESOLVE_RETRY_DELAY_MS = 350L
 private const val CONTENT_METADATA_TIMEOUT_MS = 2_000L
 private const val MAX_CAST_STAGED_BYTES = 512L * 1024 * 1024
 private const val MIN_CAST_FREE_BYTES = 16L * 1024 * 1024
+private const val AUTOMOTIVE_LYRICS_SYNC_MIN_DELAY_MS = 50L
+private const val AUTOMOTIVE_LYRICS_SYNC_MAX_DELAY_MS = 400L
+private const val AUTOMOTIVE_LYRICS_SYNC_IDLE_MS = 1_000L
+private const val AUTOMOTIVE_LYRICS_SYNC_NO_SONG_IDLE_MS = 2_000L
+private const val AUTOMOTIVE_LYRICS_SYNC_NO_CONTROLLER_IDLE_MS = 5_000L
 
 // The local player stays paused while a Cast receiver plays.
 // The receiver keeps playing the previous entry until it loads the selected one, so only its current entry counts.
@@ -372,6 +378,7 @@ class MusicService :
     private val audioCacheManager: AudioCacheManager by inject()
     private val musicVideoResolver: MusicVideoResolver by inject()
     private val database: MusicDatabase by inject()
+    private val lyricsRepository: LyricsRepository by inject()
     private val widgetManager: MetrolistWidgetManager by inject()
 
     lateinit var player: AndroidPlaybackPlayer
@@ -389,6 +396,8 @@ class MusicService :
     internal val playbackCommandGeneration: Long get() = playbackCommandEvents.value
     private lateinit var playbackRestoreJob: Job
     private lateinit var automotiveLibrary: AutomotiveMediaLibrary
+    private lateinit var automotiveLyrics: AutomotiveLyrics
+    private var automotiveLyricsSyncKey: AutomotiveLyricsSnapshot? = null
     private val automotiveRootChildrenLimit = ConcurrentHashMap<MediaSession.ControllerInfo, Int>()
     private val automotiveRootBrowsableOnly = ConcurrentHashMap<MediaSession.ControllerInfo, Boolean>()
     private val automotivePlaybackRequestGate =
@@ -443,10 +452,7 @@ class MusicService :
                                             combine(player.isPlaying, castManager.state) { local, cast ->
                                                 local || (cast.isConnected && cast.isPlaying)
                                             },
-                                        isPlayingNow = {
-                                            player.isPlaying.value ||
-                                                castManager.state.value.let { cast -> cast.isConnected && cast.isPlaying }
-                                        },
+                                        isPlayingNow = { isAutomotiveLyricsPlaying() },
                                         transitionPending = player.playbackTransitionPending,
                                         latestRequestId = { player.latestQueuePlaybackRequestId },
                                         isCurrentSession = { queueCoordinator.queueSessionId == sessionId },
@@ -737,7 +743,21 @@ class MusicService :
                 hasCachedAudio = audioCacheManager::hasCachedAudio,
             )
         player.onPreloadedPlaybackCommitted = videoMode::onPreloadedPlaybackCommitted
-        automotiveLibrary = AutomotiveMediaLibrary(this, database, audioCacheManager::cachedSongIds)
+        automotiveLyrics =
+            AutomotiveLyrics(
+                context = this,
+                repository = lyricsRepository,
+                currentSong = { player.currentSong.value?.let(SongMetadataState::apply) },
+                // Media3Player reports the cast position when connected, matching the media session.
+                currentPositionMs = { media3Player?.currentPosition ?: player.getRealtimePositionMs() },
+            )
+        automotiveLibrary =
+            AutomotiveMediaLibrary(
+                this,
+                database,
+                audioCacheManager::cachedSongIds,
+                lyrics = automotiveLyrics,
+            )
         media3Player =
             MediaSessionPlayer(
                 artworkUri = { mediaArtworkUri(this, it) },
@@ -1559,6 +1579,7 @@ class MusicService :
                 .setMediaButtonPreferences(createMediaButtonPreferences(Settings.shared.replaceSystemPreviousWithLike))
                 .build()
                 .also(::addSession)
+                .also(::startAutomotiveLyricsSync)
                 .also { session ->
                     @Suppress("DEPRECATION")
                     val token = MediaSessionCompat.Token.fromToken(session.platformToken)
@@ -1592,6 +1613,45 @@ class MusicService :
                 }
         }
     }
+
+    private fun startAutomotiveLyricsSync(session: MediaLibrarySession) {
+        serviceScope.launch {
+            // A new session has notified nothing yet, even if an earlier loop recorded a snapshot.
+            automotiveLyricsSyncKey = null
+            while (isActive) {
+                if (session.getSubscribedControllers(AutomotiveMediaIds.LYRICS).isEmpty()) {
+                    automotiveLyricsSyncKey = null
+                    delay(AUTOMOTIVE_LYRICS_SYNC_NO_CONTROLLER_IDLE_MS.milliseconds)
+                    continue
+                }
+                val poll = automotiveLyrics.poll()
+                val snapshot = poll.snapshot
+                if (snapshot != automotiveLyricsSyncKey) {
+                    automotiveLyricsSyncKey = snapshot
+                    session.notifyChildrenChanged(AutomotiveMediaIds.LYRICS, snapshot?.childCount ?: 1, null)
+                }
+                // Wake on the next line boundary so the car page follows the song closely, keeping the cap
+                // so seeks and song changes stay responsive. A paused position, unsynchronized lyrics and a
+                // song without lyrics never reach that boundary, so they only follow song changes.
+                val nextChange = poll.nextLineChangeMs
+                if (snapshot == null || nextChange == null || !isAutomotiveLyricsPlaying()) {
+                    val idleMs =
+                        if (snapshot == null) AUTOMOTIVE_LYRICS_SYNC_NO_SONG_IDLE_MS else AUTOMOTIVE_LYRICS_SYNC_IDLE_MS
+                    delay(idleMs.milliseconds)
+                    continue
+                }
+                val speed = player.playbackSpeed().takeIf { it.isFinite() && it > 0f } ?: 1f
+                delay(
+                    ((nextChange / speed).toLong())
+                        .coerceIn(AUTOMOTIVE_LYRICS_SYNC_MIN_DELAY_MS, AUTOMOTIVE_LYRICS_SYNC_MAX_DELAY_MS)
+                        .milliseconds,
+                )
+            }
+        }
+    }
+
+    private fun isAutomotiveLyricsPlaying(): Boolean =
+        player.isPlaying.value || castManager.state.value.let { it.isConnected && it.isPlaying }
 
     private fun observePlaybackEvents() {
         serviceScope.launch {

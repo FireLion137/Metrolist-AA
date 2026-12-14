@@ -95,8 +95,15 @@ internal object AutomotiveMediaIds {
     const val YOUTUBE_PLAYLISTS = "auto:youtube-playlists"
     const val PODCASTS = "auto:podcasts"
     const val PINNED_PLAYLISTS = "auto:pinned-playlists"
+    const val LYRICS = "auto:lyrics"
+    const val LYRICS_HEADER = "$LYRICS/header"
+    const val LYRICS_NO_SONG = "$LYRICS/no-song"
+    const val LYRICS_NOT_FOUND = "$LYRICS/not-found"
+
+    const val READ_ONLY_EXTRA = "auto:read-only"
 
     private const val SHUFFLE_SUFFIX = "/__shuffle__"
+    private const val LYRICS_LINE_PREFIX = "$LYRICS/line:"
 
     fun shuffle(parentId: String): String = parentId + SHUFFLE_SUFFIX
 
@@ -167,6 +174,10 @@ internal object AutomotiveMediaIds {
     }
 
     fun songId(mediaId: String): String? = browseSong(mediaId)?.songId ?: decodeAfterPrefix(mediaId, SONG_PREFIX)
+
+    fun lyricsLine(index: Int): String = LYRICS_LINE_PREFIX + index
+
+    fun isLyricsChild(mediaId: String): Boolean = mediaId.startsWith("$LYRICS/")
 
     fun albumId(mediaId: String): String? = decodeAfterPrefix(mediaId, ALBUM_PREFIX)
 
@@ -336,6 +347,7 @@ internal class AutomotiveMediaLibrary(
     private val isNetworkConnected: () -> Boolean = { PlaybackNetworkStateStore.current.connected },
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val refreshLikes: suspend () -> Boolean = { SongLikeState.refreshLikesFromRemote(force = false) },
+    private val lyrics: AutomotiveLyrics,
 ) {
     private data class RemotePlaylistState(
         val identity: List<String>,
@@ -567,6 +579,8 @@ internal class AutomotiveMediaLibrary(
                     MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
                 ),
                 folder(AutomotiveMediaIds.PODCASTS, context.getString(R.string.podcasts)),
+                // Last so inserting Lyrics cannot push an existing folder out of a client's tab limit.
+                folder(AutomotiveMediaIds.LYRICS, context.getString(R.string.lyrics)),
             )
     }
 
@@ -584,6 +598,9 @@ internal class AutomotiveMediaLibrary(
         val identity = cachedIdentity
         val title = mediaItems[parentId]?.mediaMetadata?.title?.toString() ?: folderTitles[parentId] ?: storedFolderTitle(parentId)
         if (title != null && identity == currentHomeIdentity()) folderTitles.put(parentId, title)
+        if (parentId == AutomotiveMediaIds.LYRICS) {
+            return lyrics.page(page, pageSize)
+        }
         if (parentId == AutomotiveMediaIds.SONGS) {
             return librarySongChildren(page, pageSize)
         }
@@ -840,6 +857,10 @@ internal class AutomotiveMediaLibrary(
 
                 AutomotiveMediaIds.youtubePlaylistId(mediaId) != null -> {
                     listOf(AutomotiveMediaIds.PLAYLISTS, AutomotiveMediaIds.YOUTUBE_PLAYLISTS)
+                }
+
+                AutomotiveMediaIds.isLyricsChild(mediaId) -> {
+                    listOf(AutomotiveMediaIds.LYRICS)
                 }
 
                 else -> {
