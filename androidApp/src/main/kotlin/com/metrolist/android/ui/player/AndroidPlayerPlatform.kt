@@ -48,6 +48,7 @@ import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.android.playback.SongDownloadManager
 import com.metrolist.android.ui.component.AdaptiveModalBottomSheet
 import com.metrolist.android.ui.download.rememberDownloadPermissionGate
+import com.metrolist.android.ui.menu.SongMenu
 import com.metrolist.android.ui.screens.PlayerDeviceConnectSheet
 import com.metrolist.android.ui.theme.SystemBarAppearance
 import com.metrolist.android.utils.shareImage
@@ -60,20 +61,19 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cast_permission_required
 import com.metrolist.shared.generated.resources.copied
 import com.metrolist.shared.generated.resources.queued_songs
+import com.metrolist.shared.generated.resources.remove_from_queue
 import com.metrolist.shared.generated.resources.share_lyrics
 import com.metrolist.shared.generated.resources.share_song_to_story
-import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.listentogether.ListenTogetherManager
 import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.displayName
-import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PopupContent
-import com.metrolist.shared.ui.components.isDislikedAsState
 import com.metrolist.shared.ui.components.lyrics.LyricsShareDialog
+import com.metrolist.shared.ui.components.rememberModalSheetState
+import com.metrolist.shared.ui.menu.listenTogetherMenuAction
 import com.metrolist.shared.ui.player.PlayerArtworkCrossfade
 import com.metrolist.shared.ui.player.PlayerPlatform
 import com.metrolist.shared.viewmodels.LyricsUiState
@@ -85,9 +85,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import com.metrolist.android.ui.components.AnimatedCoverVideo as AndroidAnimatedCoverVideo
 import com.metrolist.android.ui.menu.PlayerMenu as AndroidPlayerMenu
-import com.metrolist.android.ui.menu.QueueMenu as AndroidQueueMenu
 import com.metrolist.android.ui.menu.SongDetailsSheet as AndroidSongDetailsSheet
-import com.metrolist.shared.ui.components.rememberModalSheetState as rememberBottomSheetState
 import com.metrolist.shared.ui.menu.LyricsMenu as SharedLyricsMenu
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,7 +94,6 @@ class AndroidPlayerPlatform(
     private val playerConnection: PlayerConnection,
     private val listenTogetherManager: ListenTogetherManager?,
 ) : PlayerPlatform {
-    override val supportsPictureInPicture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
     override val supportsVideoPlayback = true
     override val supportsCasting = true
 
@@ -221,30 +218,13 @@ class AndroidPlayerPlatform(
         }
     }
 
-    override fun enterPictureInPicture(
-        isPlaying: Boolean,
-        hasVideo: Boolean,
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val activity = activity ?: return
-        val videoPlayer = playerConnection.videoPlayer
-        PictureInPictureHelper.enterPictureInPicture(
-            activity = activity,
-            isPlaying = isPlaying,
-            videoSize = videoPlayer?.videoSize,
-            hasVideo = hasVideo && videoPlayer != null,
-        )
-    }
-
     @Composable
     override fun MusicVideoSurface(
         modifier: Modifier,
         cornerRadius: Dp,
         fillContainer: Boolean,
         showControls: Boolean,
-        useSurfaceView: Boolean,
         onFullscreenClick: (() -> Unit)?,
-        onPiPClick: (() -> Unit)?,
         showPlaceholder: Boolean,
     ) {
         val isConnected by playerConnection.isConnected.collectAsState()
@@ -256,11 +236,9 @@ class AndroidPlayerPlatform(
             cornerRadius = cornerRadius,
             fillContainer = fillContainer,
             cropVideoToFill = false,
-            useSurfaceView = useSurfaceView,
             showControls = showControls,
             showPlaceholder = showPlaceholder,
             onFullscreenClick = onFullscreenClick,
-            onPiPClick = onPiPClick.takeIf { supportsPictureInPicture },
         )
     }
 
@@ -479,14 +457,10 @@ class AndroidPlayerPlatform(
     @Composable
     override fun ModalSheet(
         onDismissRequest: () -> Unit,
-        sheetMaxWidth: Dp,
-        dragHandle: @Composable () -> Unit,
         content: @Composable ColumnScope.() -> Unit,
     ) = AdaptiveModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        sheetMaxWidth = sheetMaxWidth,
-        dragHandle = dragHandle,
+        sheetState = rememberModalSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
         content = content,
     )
 
@@ -526,7 +500,6 @@ class AndroidPlayerPlatform(
     @Composable
     override fun QueueMenu(
         song: SongItem,
-        durationText: String?,
         isLiked: Boolean,
         onDismiss: () -> Unit,
         onRemoveFromQueue: (() -> Unit)?,
@@ -541,31 +514,21 @@ class AndroidPlayerPlatform(
         onDownload: () -> Unit,
         onNavigateToListenTogether: () -> Unit,
     ) {
-        val addToPlaylist = LocalPlaylistAdder.current
-        AndroidQueueMenu(
+        SongMenu(
             song = song,
-            songTitle = song.title,
-            artistName = song.artists.joinToString(", ") { it.displayName }.ifBlank { stringResource(Res.string.unknown) },
-            artists = song.artists,
-            albumName = song.album?.name,
-            duration = durationText,
-            thumbnailUrl = song.thumbnail,
             isLiked = isLiked,
-            isDisliked = SongLikeState.isDislikedAsState(song.id),
-            onDislike = { playerConnection.toggleDislike(song) },
             onDismiss = onDismiss,
-            onRemoveFromQueue = onRemoveFromQueue,
-            onPlayNext = onPlayNext,
             onStartRadio = onStartRadio,
+            onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
-            onAddToPlaylist = { addToPlaylist(listOf(song)) },
             onLike = onLike,
-            onGoToAlbum = onGoToAlbum,
-            onGoToArtist = onGoToArtist,
             onShare = onShare,
             onAltShare = onAltShare,
-            onDownload = onDownload,
-            onNavigateToListenTogether = onNavigateToListenTogether,
+            onGoToAlbum = onGoToAlbum,
+            onGoToArtist = onGoToArtist,
+            onRemove = onRemoveFromQueue,
+            removeLabel = stringResource(Res.string.remove_from_queue),
+            additionalActions = listOfNotNull(listenTogetherMenuAction(onDismiss, onNavigateToListenTogether)),
         )
     }
 

@@ -12,6 +12,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
@@ -20,6 +21,8 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
 
 actual val sharedHttpTransportHandlesFailures = true
 
@@ -29,6 +32,12 @@ val sharedOkHttpClient: OkHttpClient by lazy {
     OkHttpClient
         .Builder()
         .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .apply {
+            platformTrustManager()?.let { trustManager ->
+                val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustManager), null) }
+                sslSocketFactory(context.socketFactory, trustManager)
+            }
+        }.proxyAuthenticator(systemProxyAuthenticator())
         .eventListenerFactory {
             object : EventListener() {
                 override fun callFailed(
@@ -56,6 +65,12 @@ internal fun shouldLogHttpCallFailure(
         (error is InterruptedIOException && error.message == "timeout")
 
 internal expect fun apiOkHttpClient(): OkHttpClient
+
+/** Trust for HTTPS clients when the platform's certificate store adds roots the JDK lacks; null keeps the JDK default. */
+internal expect fun platformTrustManager(): X509TrustManager?
+
+/** Answers 407 challenges from the system proxy with the signed-in OS user, where the platform supports it. */
+internal expect fun systemProxyAuthenticator(): Authenticator
 
 /** Share the Ktor engine; closing a client-owned engine would shut down the shared OkHttp dispatcher. */
 val sharedHttpEngine: HttpClientEngine by lazy {

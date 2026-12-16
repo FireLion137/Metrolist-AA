@@ -2,8 +2,8 @@ package com.metrolist.shared.youtube.playback
 
 import com.metrolist.innertubex.bodyAsTextLimited
 import com.metrolist.innertubex.extraction.PoTokenResult
-import com.metrolist.innertubex.extraction.TokenProvider
 import com.metrolist.innertubex.extraction.TokenProviderCapabilities
+import com.metrolist.innertubex.extraction.potoken.PoTokenException
 import com.metrolist.innertubex.extraction.strategy.PoTokenProviderKind
 import com.metrolist.shared.network.HttpFailureLog
 import com.metrolist.shared.network.sharedHttpEngine
@@ -75,7 +75,7 @@ class DesktopTokenProvider internal constructor(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val preferSidecar: Boolean = false,
     elapsedMs: () -> Long = ::playbackElapsedMs,
-) : TokenProvider {
+) : RouteAwareTokenProvider {
     constructor() : this(createTokenHttpClient())
 
     constructor(
@@ -94,8 +94,11 @@ class DesktopTokenProvider internal constructor(
         private const val DOWNLOAD_BUFFER_SIZE = 64 * 1024
         private const val MAX_SIDECAR_DOWNLOAD_BYTES = 64L * 1024L * 1024L
         private const val MAX_SIDECAR_RESPONSE_BYTES = 1 * 1024 * 1024
+        private const val MAX_SIDECAR_LOG_LINE = 500
         private const val PROCESS_STOP_TIMEOUT_SECONDS = 1L
         private const val TOKEN_CACHE_TTL_MS = 10L * 60L * 1000L
+        private const val PAGE_BOUND_FAILURES_BEFORE_SIDECAR = 3
+        private const val MAX_FAILURE_MESSAGE_LENGTH = 200
         private val POT_RESPONSE_JSON = Json { ignoreUnknownKeys = true }
     }
 
@@ -109,8 +112,20 @@ class DesktopTokenProvider internal constructor(
 
     @Volatile
     private var pageBoundFallbackActivated = false
+
+    @Volatile
+    private var pageBoundDisabledNetwork: PlaybackNetworkState? = null
+    private val pageBoundDisabled: Boolean
+        get() = pageBoundDisabledNetwork === PlaybackNetworkStateStore.current
+    private var pageBoundFailureNetwork: PlaybackNetworkState? = null
+    private var pageBoundConsecutiveFailures = 0
+    private val fallbackPageBoundRuntime: DesktopPoTokenJavaScriptRuntime?
+        get() = pageBoundRuntime?.takeIf { endpoint.managed && !pageBoundDisabled && it.available }
     private val selectedPageBoundRuntime: DesktopPoTokenJavaScriptRuntime?
-        get() = pageBoundRuntime?.takeIf { endpoint.managed && (pageBoundFallbackActivated || (!preferSidecar && it.available)) }
+        get() =
+            pageBoundRuntime?.takeIf {
+                endpoint.managed && !pageBoundDisabled && (pageBoundFallbackActivated || (!preferSidecar && it.available))
+            }
     private val activePageBoundRuntime: DesktopPoTokenJavaScriptRuntime?
         get() = selectedPageBoundRuntime?.takeIf { it.available }
     private val tokenCacheLock = Any()
@@ -161,15 +176,23 @@ class DesktopTokenProvider internal constructor(
         videoId: String,
         visitorData: String,
         cookie: String?,
+    ): PoTokenResult? = peekCachedPoToken(videoId, visitorData, cookie, acceptsPageBound = true, acceptsSidecar = true)
+
+    private fun peekCachedPoToken(
+        videoId: String,
+        visitorData: String,
+        cookie: String?,
+        acceptsPageBound: Boolean,
+        acceptsSidecar: Boolean,
     ): PoTokenResult? =
         synchronized(tokenCacheLock) {
             val now = nowMs()
-            if (activePageBoundRuntime != null) {
+            if (acceptsPageBound && activePageBoundRuntime != null) {
                 if (cacheVisitorData != visitorData || cacheCookie != cookie) return@synchronized null
                 pageBoundTokens.entries.removeAll { now >= it.value.expiresAtMs }
                 pageBoundTokens[videoId]?.result
             } else {
-                if (sidecarCacheVisitorData != visitorData || sidecarCacheCookie != cookie) return@synchronized null
+                if (!acceptsSidecar || sidecarCacheVisitorData != visitorData || sidecarCacheCookie != cookie) return@synchronized null
                 sidecarTokens.entries.removeAll { now >= it.value.expiresAtMs }
                 sidecarTokens[videoId]?.result
             }
@@ -179,31 +202,48 @@ class DesktopTokenProvider internal constructor(
         videoId: String,
         visitorData: String,
         cookie: String?,
-    ): PoTokenResult? =
-        withContext(Dispatchers.IO) {
+    ): PoTokenResult? = getPoToken(videoId, visitorData, cookie, null)
+
+    override suspend fun getPoToken(
+        videoId: String,
+        visitorData: String,
+        cookie: String?,
+        acceptedKinds: Set<PoTokenProviderKind>?,
+    ): PoTokenResult? {
+        val acceptsPageBound = acceptedKinds == null || PoTokenProviderKind.WEBPAGE_ATTESTATION in acceptedKinds
+        val acceptsSidecar = acceptedKinds == null || endpoint.providerKinds(externalProviderKinds).any { it in acceptedKinds }
+        if (acceptedKinds != null) {
+            peekCachedPoToken(videoId, visitorData, cookie, acceptsPageBound, acceptsSidecar)?.let { return it }
+        }
+        // A caller that saw webpage attestation may have picked a client that rejects sidecar tokens.
+        val requestedPageBound = acceptedKinds == null && activePageBoundRuntime != null
+        return withContext(Dispatchers.IO) {
             mutex.withLock {
+                if (requestedPageBound && pageBoundDisabled) return@withLock null
                 val startTime =
                     Clock.System
                         .now()
                         .toEpochMilliseconds()
                 try {
-                    activePageBoundRuntime?.let { runtime ->
+                    activePageBoundRuntime?.takeIf { acceptsPageBound }?.let { runtime ->
                         return@withLock pageBoundToken(runtime, videoId, visitorData, cookie)
                     }
+                    if (!acceptsSidecar) return@withLock null
                     cachedSidecarToken(videoId, visitorData, cookie)?.let { return@withLock it }
                     if (sidecarFailureCooldown.isCoolingDown(visitorData, cookie)) {
-                        return@withLock pageBoundRuntime?.takeIf { endpoint.managed && it.available }?.let {
+                        return@withLock fallbackPageBoundRuntime?.takeIf { acceptsPageBound }?.let {
                             pageBoundFallbackActivated = true
                             pageBoundToken(it, videoId, visitorData, cookie)
                         }
                     }
                     if (!ensureServerRunning()) {
                         sidecarFailureCooldown.recordFailure(visitorData, cookie)
-                        val fallback =
-                            pageBoundRuntime?.takeIf {
-                                preferSidecar && !pageBoundFallbackActivated && endpoint.managed &&
-                                    it.available
-                            }
+                        if (pageBoundDisabled) {
+                            pageBoundDisabledNetwork = null
+                            YtLogger.w(TAG, "PO token sidecar unavailable, using the page-bound WebView again")
+                            return@withLock null
+                        }
+                        val fallback = fallbackPageBoundRuntime?.takeIf { acceptsPageBound && preferSidecar && !pageBoundFallbackActivated }
                         if (fallback == null) return@withLock null
                         pageBoundFallbackActivated = true
                         YtLogger.w(TAG, "PO token sidecar unavailable, falling back to the page-bound WebView")
@@ -268,6 +308,7 @@ class DesktopTokenProvider internal constructor(
                 }
             }
         }
+    }
 
     private suspend fun requestToken(contentBinding: String): PotResponse {
         val response =
@@ -352,6 +393,13 @@ class DesktopTokenProvider internal constructor(
             }
         }
         cachedPageBoundToken(videoId)?.let { return it }
+        val network = PlaybackNetworkStateStore.current
+        // A reconnect can restore the same fingerprint, so compare snapshot identity.
+        if (network !== pageBoundFailureNetwork) {
+            pageBoundFailureNetwork = network
+            pageBoundConsecutiveFailures = 0
+            pageBoundFailureCooldown.reset()
+        }
         if (!runtime.available || pageBoundFailureCooldown.isCoolingDown(visitorData, cookie)) return null
         pageBoundIdleJob?.cancel()
         return try {
@@ -359,6 +407,7 @@ class DesktopTokenProvider internal constructor(
                 val minter = getOrCreatePageBoundMinter(runtime, visitorData, cookie, videoId)
                 mintPageBoundToken(minter, videoId, visitorData).also {
                     pageBoundFailureCooldown.reset()
+                    pageBoundConsecutiveFailures = 0
                     YtLogger.d(TAG, "getPoToken provider=WEBPAGE_ATTESTATION target=visitor+video")
                 }
             } finally {
@@ -369,11 +418,31 @@ class DesktopTokenProvider internal constructor(
         } catch (e: Exception) {
             pageBoundIdleJob?.cancel()
             resetPageBoundMinter()
-            pageBoundFailureCooldown.recordFailure(visitorData, cookie)
             runtime.reset()
-            YtLogger.w(TAG, "page-bound PO token minter failed type=${e::class.simpleName}")
+            // Minter and WebView runtime messages name the failed step; they carry no cookie or token.
+            val reason =
+                e.message
+                    ?.takeIf { e is IllegalStateException || e is PoTokenException }
+                    ?.let { ": ${it.take(MAX_FAILURE_MESSAGE_LENGTH)}" }
+                    .orEmpty()
+            YtLogger.w(TAG, "page-bound PO token minter failed type=${e::class.simpleName}$reason")
+            if (network === PlaybackNetworkStateStore.current) {
+                pageBoundFailureCooldown.recordFailure(visitorData, cookie)
+                recordPageBoundFailure(network)
+            }
             null
         }
+    }
+
+    private fun recordPageBoundFailure(network: PlaybackNetworkState) {
+        if (++pageBoundConsecutiveFailures < PAGE_BOUND_FAILURES_BEFORE_SIDECAR) return
+        pageBoundConsecutiveFailures = 0
+        pageBoundDisabledNetwork = network
+        YtLogger.w(
+            TAG,
+            "page-bound PO token minter failed $PAGE_BOUND_FAILURES_BEFORE_SIDECAR times in a row, " +
+                "using the PO token sidecar until the network changes",
+        )
     }
 
     private data class CachedPageBoundToken(
@@ -591,10 +660,10 @@ class DesktopTokenProvider internal constructor(
                     "--port",
                     endpoint.port.toString(),
                 ).redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             val p = pb.start()
             launchedProcess = p
             process = p
+            forwardSidecarOutput(p)
             val deadlineMs = 5_000L
             val pollIntervalMs = 100L
             val startMs = System.currentTimeMillis()
@@ -627,6 +696,21 @@ class DesktopTokenProvider internal constructor(
         }
         YtLogger.w(TAG, "Bundled PO token sidecar exited before it could accept connections")
         return false
+    }
+
+    /** Drains the sidecar's combined output into the redacted playback log; an unread pipe would also block it. */
+    private fun forwardSidecarOutput(process: Process) {
+        Thread {
+            runCatching {
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.filter(String::isNotBlank).forEach { YtLogger.d(TAG, "sidecar: ${it.take(MAX_SIDECAR_LOG_LINE)}") }
+                }
+            }
+        }.apply {
+            name = "po-token-sidecar-output"
+            isDaemon = true
+            start()
+        }
     }
 
     /** Rejects bundled placeholders without ELF, Mach-O or PE magic so sidecar download can proceed. */

@@ -101,6 +101,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -204,6 +205,11 @@ internal class IosPlaybackController(
         }
     override val playbackCommandGeneration: Long get() = player.playbackCommands.value
     override val playbackCommands = player.playbackCommands
+    private val selectionGeneration = MutableStateFlow(0L)
+    override val explicitPlaybackGeneration: Long get() = selectionGeneration.value
+
+    override fun reserveExplicitPlaybackGeneration(): Long = selectionGeneration.updateAndGet { it + 1 }
+
     internal val guestLocked: Boolean get() = listenTogether?.isGuestPlaybackLocked == true
     private val inListenTogether: Boolean get() = listenTogether?.isInRoom?.value == true
     internal var deviceConnectRemote: DeviceConnectRemote? = null
@@ -253,7 +259,19 @@ internal class IosPlaybackController(
     private fun interceptDeviceCommand(
         command: DcPlaybackCommand,
         expectedQueue: MusicQueueSnapshot = connectedQueue(),
-    ): Boolean = !castOwnsPlayback && deviceConnectRemote?.intercept(command, expectedQueue = expectedQueue) == true
+    ): Boolean {
+        // Count selections before Device Connect can intercept them. Automatic advances go straight to requestPlayback.
+        when (command.action) {
+            DcPlaybackAction.NEXT,
+            DcPlaybackAction.PREVIOUS,
+            DcPlaybackAction.SELECT,
+            DcPlaybackAction.REPLACE_QUEUE,
+            -> reserveExplicitPlaybackGeneration()
+
+            else -> Unit
+        }
+        return !castOwnsPlayback && deviceConnectRemote?.intercept(command, expectedQueue = expectedQueue) == true
+    }
 
     internal fun bindListenTogether(manager: ListenTogetherManager) {
         listenTogether = manager
@@ -307,6 +325,10 @@ internal class IosPlaybackController(
 
     private val deviceConnectPlayback =
         object : DeviceConnectPlaybackPort {
+            override fun onRemoteSelection() {
+                reserveExplicitPlaybackGeneration()
+            }
+
             override fun onExplicitRadioRequest() {
                 pendingExplicitDeviceRadio = true
                 radioJob?.cancel()
@@ -829,6 +851,7 @@ internal class IosPlaybackController(
                 combine(player.sleepTimerProgress, castManager.state) { local, cast ->
                     if (cast.isConnected) cast.positionMs to cast.durationMs else local
                 }
+            override val queueState = player.queueState
             override var pauseAtEndOfMediaItems: Boolean = false
 
             override fun pause() {
@@ -2505,7 +2528,10 @@ internal class IosPlaybackController(
         queue.getOrNull(index)?.let { requestPlayback(it, queue, index, startPlaying = localSongChangeStartsPlayback()) }
     }
 
-    override fun playSuggestedTrack(song: SongItem) = playSuggestedTrack(song, startPlaying = localSongChangeStartsPlayback())
+    override fun playSuggestedTrack(song: SongItem) {
+        reserveExplicitPlaybackGeneration()
+        playSuggestedTrack(song, startPlaying = localSongChangeStartsPlayback())
+    }
 
     private fun playSuggestedTrack(
         song: SongItem,
@@ -2516,6 +2542,33 @@ internal class IosPlaybackController(
         val queue = activeQueue
         suggestedTracks.value = suggestedTracks.value.filterNot { it.id == song.id }
         requestPlayback(song, queue + song, queue.size, startPlaying = startPlaying)
+    }
+
+    // Device Connect applies CLEAR asynchronously and can reject it, so a swipe there snaps back rather than hide live playback.
+    private val canDismissLocally: Boolean
+        get() = !guestLocked && deviceConnectRemote?.isActive != true && controllerPlayback.value == null
+
+    override fun prepareDismissal(): (() -> Boolean)? {
+        if (!canDismissLocally) return null
+        val expectedGeneration = requestGeneration
+        val expectedSongId = activeSong?.id ?: return null
+        return {
+            val current = canDismissLocally && requestGeneration == expectedGeneration && activeSong?.id == expectedSongId
+            if (current) stop()
+            current
+        }
+    }
+
+    private fun stop() {
+        reserveExplicitPlaybackGeneration()
+        if (castOwnsPlayback) scope.launch { castManager.stop() }
+        flushPodcastProgress()
+        cancelDeviceLocalPlayback(clearSelection = true)
+        clearRadioState()
+        player.editQueue { restore(MusicQueueSnapshot()) }
+        backwardDestination = null
+        Settings.shared.pendingContinuePlayback = false
+        savePlaybackState()
     }
 
     override fun removeQueueItem(index: Int) {
@@ -2662,6 +2715,12 @@ internal class IosPlaybackController(
         if (guestLocked || controllerPlayback.value != null) return
         sleepTimerController.setFadeOutAvailable(!castOwnsPlayback)
         sleepTimerController.stopAfterCurrentSong(fadeOut)
+    }
+
+    override fun stopSleepTimerAtEndOfPlaylist(fadeOut: Boolean) {
+        if (guestLocked || controllerPlayback.value != null) return
+        sleepTimerController.setFadeOutAvailable(!castOwnsPlayback)
+        sleepTimerController.stopAtEndOfPlaylist(fadeOut)
     }
 
     override fun cancelSleepTimer() {
@@ -2966,6 +3025,7 @@ internal class IosPlaybackController(
                         playTime = playTimeMs,
                         source = "LOCAL",
                         utcOffsetMinutes = utcOffsetMinutes,
+                        playlistId = song.queuePlaylistId,
                     ),
                 )
             }

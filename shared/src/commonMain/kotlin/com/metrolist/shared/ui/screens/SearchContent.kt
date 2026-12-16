@@ -125,6 +125,7 @@ import com.metrolist.shared.model.thumbnailAspectRatio
 import com.metrolist.shared.settings.ArtistNameAliases
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.displayTitle
 import com.metrolist.shared.ui.components.AlbumPlayButton
 import com.metrolist.shared.ui.components.AlertDialog
@@ -142,7 +143,9 @@ import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTListItem
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.images.AsyncImage
+import com.metrolist.shared.ui.components.isHiddenByAiLabel
 import com.metrolist.shared.ui.components.squareArtworkSlot
+import com.metrolist.shared.ui.components.visibleRecommendations
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.icons.SongStatusIcons
 import com.metrolist.shared.ui.localizedYouTubeRequestError
@@ -655,6 +658,7 @@ private fun RecentSearchItemCard(
     onLongClick: () -> Unit,
     isWide: Boolean = false,
 ) {
+    if (item.isHiddenByAiLabel()) return
     val cardSize = if (isWide) 180.dp else 130.dp
     val inset = gridCellInset()
     Column(
@@ -726,7 +730,7 @@ private fun SearchSuggestionsList(
             .orEmpty()
             .ifEmpty { listOf(query) }
             .take(5)
-    val recommendedItems = suggestions?.recommendedItems.orEmpty().take(6)
+    val recommendedItems = suggestions?.visibleRecommendations().orEmpty().take(6)
 
     val listState = rememberLazyListState()
     DragScrollableColumn(
@@ -891,6 +895,7 @@ private fun SearchRecommendationRow(
     onClick: () -> Unit,
     onMenuClick: (() -> Unit)?,
 ) {
+    if (item.isHiddenByAiLabel()) return
     val artworkShape =
         when (item) {
             is ArtistItem -> artistArtworkShape(item.id)
@@ -1243,6 +1248,7 @@ private fun TopResultCard(
     isWide: Boolean = false,
     onAlbumPlay: (() -> Unit)? = null,
 ) {
+    if (mainItem.isHiddenByAiLabel()) return
     val podcastActions = if (mainItem is PodcastItem) rememberPodcastSearchActions(mainItem) else null
     val onPlay = podcastActions?.play ?: onAlbumPlay?.takeIf { mainItem is AlbumItem } ?: { onItemClick(mainItem) }
     val onSave =
@@ -1802,6 +1808,7 @@ private fun TopResultItem(
     onArtistClick: ((String) -> Unit)? = null,
     clickableMetadata: Boolean = true,
 ) {
+    if (item.isHiddenByAiLabel()) return
     val isCurrentSong = item is SongItem && item.id == currentSongId
 
     Row(
@@ -2202,7 +2209,7 @@ private fun searchItemSubtitle(
     when (item) {
         is SongItem -> {
             listOfNotNull(
-                item.artists.joinToString(", ") { it.displayName }.takeIf { it.isNotBlank() },
+                item.artists.displayNames().takeIf { it.isNotBlank() },
                 item.duration?.let { formatDuration(it * 1000) },
                 item.playCountText,
             ).joinToString(" ·\u00a0")
@@ -2210,7 +2217,7 @@ private fun searchItemSubtitle(
 
         is AlbumItem -> {
             listOfNotNull(
-                item.artists.joinToString(", ") { it.displayName }.takeIf { it.isNotBlank() },
+                item.artists.displayNames().takeIf { it.isNotBlank() },
                 item.year,
             ).joinToString(" ·\u00a0")
         }

@@ -36,10 +36,11 @@ import com.metrolist.shared.generated.resources.removed_from_queue
 import com.metrolist.shared.generated.resources.undo
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.previewAspectRatio
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.components.PopupVisibility
@@ -110,7 +111,7 @@ internal fun DesktopQueueContent(
     ) = QueueTrack(
         id = id,
         title = title,
-        artist = artists.joinToString(", ") { it.displayName },
+        artist = artists.displayNames(),
         thumbnailUrl = thumbnail,
         duration = duration?.times(1000L),
         isExplicit = isExplicit,
@@ -123,6 +124,7 @@ internal fun DesktopQueueContent(
         entryKey = entryKey,
         uniqueKey = if (isSuggested) "rec_$entryKey" else entryKey.toString(),
         thumbnailAspectRatio = previewAspectRatio,
+        checkAiLabel = !isLocal && !isUploaded && !isPodcast && !isUnavailable,
     )
 
     val queueSongs = remember(queueState.entries, metadataRevision) { queueState.entries.map { SongMetadataState.apply(it.song) } }
@@ -183,7 +185,7 @@ internal fun DesktopQueueContent(
     ) {
         Box(Modifier.fillMaxSize()) {
             QueueScreen(
-                state =
+                queueState =
                     QueueScreenState(
                         playlist =
                             PlaylistInfo(
@@ -262,7 +264,7 @@ internal fun DesktopQueueContent(
                         }
 
                         QueueEvent.SelectAll -> {
-                            selectedEntryKeys = queueState.entries.mapTo(mutableSetOf()) { it.key }
+                            selectedEntryKeys = tracks.filterNot { it.hiddenByAiLabel }.mapTo(mutableSetOf()) { it.entryKey }
                         }
 
                         QueueEvent.AddSelectedToPlaylist -> {

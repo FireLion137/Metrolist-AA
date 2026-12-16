@@ -28,7 +28,7 @@ Client-health persistence is optional on every platform. Writes run in a process
 
 On Android, the audio extractor reads local files, completed captures, SABR audio and HTTP range chunks through an 8 KiB buffer. This groups small WebM header reads without changing HTTP range sizes. Each open discards unread bytes so seeks start at the requested position.
 
-Android checks the AudioTrack playback head once per second throughout offload sleep and switches to PCM after two seconds without observed progress. The 12-second playback watchdog remains the fallback for other output stalls.
+Android checks the AudioTrack playback head once per second throughout offload sleep and switches to PCM after two seconds without observed progress. If an offloaded track starts playing but its position never advances, Media3 reports a stuck player after 10 seconds, before offload sleep begins, and Android disables offload and recovers on PCM. The 12-second playback watchdog remains the fallback for other output stalls.
 
 Linux desktop prefers native PipeWire output. An unavailable library or daemon, a disconnected stream, or five seconds without consuming a full PCM ring selects Java Sound for the session and triggers one in-app notice. Output replacement retains unplayed PCM. Creation failures after fallback and drain failures use the existing audio-output error handling. See [Linux audio setup](desktop.md#linux-audio-setup) for routing and sandbox requirements.
 
@@ -72,7 +72,9 @@ The shared observer sends a four-character SHA-256 prefix to the [SponsorBlock A
 
 ## Sleep timer
 
-The shared dialog accepts one minute through 23 hours and 59 minutes. Saved defaults include duration, finish-current-song and fade. Reset uses those defaults or 15 minutes with both options off. Closing the dialog keeps an active timer running; canceling stops it and restores gain.
+The shared dialog uses the Material 3 `ScrollField` wheels to pick a duration from one minute through 23 hours and 59 minutes. Selecting End of song or End of playlist dims the wheels and takes priority over them; turning a wheel or selecting the same button again returns to a duration. The dialog opens at the duration, finish-current-song and fade values stored by earlier versions, or at 15 minutes with both options off. Reset returns the wheels to that duration and clears the End of song or End of playlist choice. Closing the dialog keeps an active timer running; canceling stops it and restores gain.
+
+End of playlist waits until the current song is the last queue entry that is not an autoplay recommendation and no playlist pages remain to load, then arms the end-of-song stop. Songs added or moved after the current one put it back to waiting. Starting it on the last song or a queue edit that makes the current song last cancels a prepared next track; advancing to the last song lets a running crossfade into it finish.
 
 Finish current song arms an end-of-song stop when the countdown expires and cancels crossfade. Fade applies to the final song. Android samples an active end-of-song fade every 500 ms while playing, independently of background progress publishing. Unknown duration keeps full gain until a duration or end event is available. Desktop uses a wall-clock countdown, including suspension time.
 
@@ -90,11 +92,7 @@ DLNA and Sonos load media with full DIDL-Lite metadata, then minimal metadata, t
 
 Desktop cast discovery runs only while the device picker and its window are visible, including workspace and minimized state. Hiding or closing the picker stops discovery; showing it again starts a fresh pass. Explicit discovery calls remain available. Android's picker retains its lifecycle-based discovery control.
 
-## Verification
-
-Run affected [platform checks](checks.md#platform-checks). Check both error-setting values, repeat modes, pause, local audio, synchronized playback and retry. For timers, check cancellation, unknown duration, crossfade and background/suspend behavior on each affected platform.
-
-For network monitoring, switch Wi-Fi, VPN routes and JVM proxies during playback and while hidden and idle. On Google Cast and DLNA/Sonos receivers, pause and resume with the TV remote, change volume locally and externally, seek, skip tracks, reach EOF and disconnect the receiver while playing and paused. Confirm playback position advances between Cast status messages. Keep the desktop picker open while hiding, minimizing and restoring its window; discovery must stop and restart without interrupting playback.
+## Receivers and radio
 
 FCast v3 subscribes to media-end events and matches their media URL to the loaded item before advancing the queue. Older receivers retain playback-update completion detection. Stop keeps late playback updates from reactivating the item; Play reloads stopped media at the latest requested seek position. Verify end-to-next, Stop then Play, and seeking before replay on a receiver.
 

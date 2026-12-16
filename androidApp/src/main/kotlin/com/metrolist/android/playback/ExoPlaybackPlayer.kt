@@ -48,6 +48,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.util.EventLogger
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
 import com.metrolist.android.BuildConfig
 import com.metrolist.innertubex.extraction.generateClientPlaybackNonce
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
@@ -1846,6 +1848,7 @@ class ExoPlaybackPlayer(
         if (current.id != song.id) return
         val base =
             song.copy(
+                queuePlaylistId = current.queuePlaylistId,
                 originalQueueItemId = current.originalQueueItemId ?: song.originalQueueItemId,
                 playlistOccurrenceId = current.playlistOccurrenceId ?: song.playlistOccurrenceId,
             )
@@ -3820,12 +3823,7 @@ class ExoPlaybackPlayer(
         error: Throwable,
         activeOutputFailure: Boolean = true,
     ) {
-        if (offloadRequested() && (error as? PlaybackException)?.errorCode in
-            setOf(
-                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
-                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
-            )
-        ) {
+        if (offloadRequested() && isOffloadOutputFailure(error, silenceSupport[exo]?.lastOutputOffloaded == true)) {
             markOffloadFailed(activeOutputFailure)
             updateOffloadPreferences(exo)
             nextPlayer?.let { updateOffloadPreferences(it) }
@@ -4326,6 +4324,7 @@ private fun buildAudioMediaSource(
         resource.mimeType,
         keepBufferDuringNetworkRecovery = true,
         tag = resource,
+        extractorsFactory = resource.audioExtractorsFactory(),
     )
 }
 
@@ -4432,6 +4431,7 @@ internal fun buildStreamingMediaSource(
     mimeType: String?,
     keepBufferDuringNetworkRecovery: Boolean = false,
     tag: Any? = null,
+    extractorsFactory: ExtractorsFactory = DefaultExtractorsFactory(),
 ): MediaSource {
     val item =
         MediaItem
@@ -4445,7 +4445,7 @@ internal fun buildStreamingMediaSource(
         if (type == C.CONTENT_TYPE_OTHER) {
             // The default 1 MiB check interval can parse a minute of audio before applying backpressure.
             ProgressiveMediaSource
-                .Factory(dataSourceFactory)
+                .Factory(dataSourceFactory, extractorsFactory)
                 .setContinueLoadingCheckIntervalBytes(65_536)
                 .setLoadErrorHandlingPolicy(PlaybackLoadErrorHandlingPolicy(keepBufferDuringNetworkRecovery))
         } else {
@@ -4790,6 +4790,19 @@ private fun Throwable.stuckPlayerCause(): StuckPlayerException? =
     generateSequence(this) { it.cause?.takeUnless { cause -> cause === it } }
         .filterIsInstance<StuckPlayerException>()
         .firstOrNull()
+
+private fun isOffloadOutputFailure(
+    error: Throwable,
+    outputOffloaded: Boolean,
+): Boolean =
+    when ((error as? PlaybackException)?.errorCode) {
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+        PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+        -> true
+
+        // An offloaded track that never advances trips Media3's stuck detector before the progress watchdog.
+        else -> outputOffloaded && error.stuckPlayerCause()?.stuckType == StuckPlayerException.STUCK_PLAYING_NO_PROGRESS
+    }
 
 internal fun shouldCompleteStuckPlayback(
     error: Throwable,

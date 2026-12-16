@@ -6,6 +6,7 @@ import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.YTItem
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.jvm.JvmName
 
 object ArtistNameAliases {
     const val BACKUP_FILENAME = "artist_name_aliases.json"
@@ -28,6 +29,7 @@ object ArtistNameAliases {
         artistId: String?,
         fallback: String,
     ): String {
+        if (aliases.isEmpty()) return fallback
         var resolvedName = artistId?.let(aliases::get) ?: aliases[nameKey(fallback)] ?: fallback
         var nextName = aliases[nameKey(resolvedName)] ?: return resolvedName
         val visitedNames = mutableSetOf(resolvedName)
@@ -103,4 +105,13 @@ object ArtistNameAliases {
 
 val ArtistTiny.displayName: String get() = ArtistNameAliases.resolve(id, name)
 val ArtistEntity.displayName: String get() = ArtistNameAliases.resolve(id, name)
+
+/** Artist names joined for display, with the user's aliases applied. */
+@JvmName("artistTinyDisplayNames")
+fun Iterable<ArtistTiny>.displayNames(): String = joinToString { it.displayName }
+
+/** Artist names joined for display, with the user's aliases applied. */
+@JvmName("artistEntityDisplayNames")
+fun Iterable<ArtistEntity>.displayNames(): String = joinToString { it.displayName }
+
 val YTItem.displayTitle: String get() = if (this is ArtistItem) ArtistNameAliases.resolve(id, title) else title

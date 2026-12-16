@@ -35,23 +35,19 @@ import com.metrolist.android.R
 import com.metrolist.android.playback.mediaArtworkUri
 import com.metrolist.android.ui.theme.extractThemeColor
 import com.metrolist.shared.db.MusicDatabase
-import com.metrolist.shared.model.BuiltinPlaylist
-import com.metrolist.shared.ui.components.libraryArtwork
 import com.metrolist.shared.ui.components.libraryCover
+import com.metrolist.shared.widget.WidgetQuickPickSource
+import com.metrolist.shared.widget.WidgetQuickPickTitles
+import com.metrolist.shared.widget.quickPicks
+import com.metrolist.shared.widget.widgetQuickPickSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -97,7 +93,7 @@ class PlaylistWidgetManager(
     private var observation: Job? = null
     private val quickPickCapacity = MutableStateFlow(0)
 
-    @Volatile private var quickPickSnapshot: QuickPickSnapshot? = null
+    @Volatile private var quickPickSnapshot: WidgetQuickPickSource? = null
 
     @Synchronized
     fun updateObservation() {
@@ -108,13 +104,7 @@ class PlaylistWidgetManager(
         val manager = getAppWidgetManager() ?: return
         val widgetIds = manager.getAppWidgetIds(ComponentName(context, PlaylistWidgetReceiver::class.java))
         quickPickCapacity.value =
-            widgetIds.maxOfOrNull { id ->
-                val options = manager.getAppWidgetOptions(id)
-                playlistWidgetQuickPickCapacity(
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
-                )
-            } ?: 0
+            widgetIds.maxOfOrNull { id -> quickPickCapacity(manager.getAppWidgetOptions(id)) } ?: 0
         if (widgetIds.isEmpty()) {
             stopObservation()
         } else if (observation?.isActive != true) {
@@ -188,42 +178,15 @@ class PlaylistWidgetManager(
         }
     }
 
-    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-    private fun observeQuickPickChanges(): Job {
-        val dao = database.dao()
-        return combine(
-            database.speedDialDao().getAll().map { items -> items.map { SpeedDialSnapshot(it.type, it.id, it.title, it.thumbnailUrl) } },
-            dao.widgetPlaylists().map { playlists ->
-                playlists.map {
-                    PlaylistSnapshot(
-                        it.id,
-                        it.browseId,
-                        it.name,
-                        libraryArtwork(it.id, it.thumbnailUrl, it.customThumbnailUrl),
-                        it.isLocal,
-                    )
-                }
-            },
-            dao.likedWidgetSong().map { songs -> songs.map { SongSnapshot(it.id, it.thumbnailUrl) } },
-            dao.downloadedWidgetSong().map { songs -> songs.map { SongSnapshot(it.id, it.thumbnailUrl) } },
-            quickPickCapacity,
-        ) { speedDial, playlists, likedSongs, downloadedSongs, capacity ->
-            QuickPickSnapshot(speedDial, playlists, likedSongs, downloadedSongs, emptyList()) to capacity
-        }.distinctUntilChanged()
-            .flatMapLatest { (snapshot, capacity) ->
-                val precedingPicks = buildQuickPicks(snapshot).size
-                if (needsTopWidgetSong(precedingPicks, capacity)) {
-                    dao.topWidgetSong().map { songs -> snapshot.copy(topSongs = songs.map { SongSnapshot(it.id, it.thumbnailUrl) }) }
-                } else {
-                    flowOf(snapshot)
-                }
-            }.distinctUntilChanged()
+    @OptIn(FlowPreview::class)
+    private fun observeQuickPickChanges(): Job =
+        database
+            .widgetQuickPickSource(quickPickCapacity, ::needsTopWidgetSong)
             .debounce(500L.milliseconds)
             .onEach { snapshot ->
                 synchronized(this) { quickPickSnapshot = snapshot }
                 refreshWidgetsFromLastState()
             }.launchIn(applicationScope)
-    }
 
     internal suspend fun refreshWidgetsFromLastState() =
         updateMutex.withLock {
@@ -283,7 +246,7 @@ class PlaylistWidgetManager(
         schemes: WidgetColorSchemes,
     ): RemoteViews {
         if (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) < PLAYLIST_WIDGET_COMPACT_MAX_WIDTH_DP) {
-            return createCompactRemoteViews(title, artist, albumArt, controls, quickPicks.firstOrNull(), schemes)
+            return createCompactRemoteViews(options, title, artist, albumArt, controls, quickPicks, schemes)
         }
 
         val views = RemoteViews(context.packageName, R.layout.widget_playlist)
@@ -357,21 +320,56 @@ class PlaylistWidgetManager(
         return views
     }
 
+    private fun quickPickCapacity(options: Bundle): Int =
+        playlistWidgetQuickPickCapacity(
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+            appWidgetSizes(options).maxOf { (_, height) -> height },
+        )
+
+    // Each launcher size gets as many quick pick rows as its height fits, so tall cells are not left empty.
     private suspend fun createCompactRemoteViews(
+        options: Bundle,
         title: String,
         artist: String,
         albumArt: Bitmap?,
         controls: WidgetControls,
-        quickPick: QuickPick?,
+        quickPicks: List<QuickPick>,
+        schemes: WidgetColorSchemes,
+    ): RemoteViews {
+        val sizes = appWidgetSizes(options)
+        val artwork = albumArt?.let { getCookieAlbumArt(it) } ?: getCookieAppIcon()
+        val currentScheme = schemes.current(context)
+        // Load each bitmap once: RemoteViews shares identical bitmaps across the size variants.
+        val picks =
+            quickPicks.take(sizes.maxOf { (_, height) -> playlistWidgetCompactPickRows(height) }).map { item ->
+                item to
+                    (
+                        item.thumbnailUrl
+                            ?.let { loadBitmap(it, 180) }
+                            ?.let { getRoundedCornerBitmap(it) }
+                            ?: getFallbackArtwork(item, currentScheme)
+                    )
+            }
+        val views =
+            sizes.map { (_, height) ->
+                createCompactRemoteViews(title, artist, artwork, controls, picks.take(playlistWidgetCompactPickRows(height)), schemes)
+            }
+        return sizedRemoteViews(sizes, views, hasExactAppWidgetSizes(options))
+    }
+
+    private fun createCompactRemoteViews(
+        title: String,
+        artist: String,
+        artwork: Bitmap,
+        controls: WidgetControls,
+        picks: List<Pair<QuickPick, Bitmap>>,
         schemes: WidgetColorSchemes,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_playlist_compact)
         views.setTextViewText(R.id.widget_playlist_compact_song_title, title)
         views.setTextViewText(R.id.widget_playlist_compact_artist_name, artist)
-        views.setImageViewBitmap(
-            R.id.widget_playlist_compact_album_art,
-            albumArt?.let { getCookieAlbumArt(it) } ?: getCookieAppIcon(),
-        )
+        views.setImageViewBitmap(R.id.widget_playlist_compact_album_art, artwork)
         views.setImageViewBitmap(R.id.widget_playlist_compact_play_bg, cookie12MaskBitmap())
         views.setImageViewResource(
             R.id.widget_playlist_compact_play_pause,
@@ -398,30 +396,21 @@ class PlaylistWidgetManager(
         views.setBoolean(R.id.widget_playlist_compact_play_container, "setEnabled", controls.canPlayPause)
         views.setInt(R.id.widget_playlist_compact_play_pause, "setImageAlpha", if (controls.canPlayPause) 255 else 97)
 
-        if (quickPick == null) {
-            views.setViewVisibility(R.id.widget_playlist_compact_quick_pick, View.GONE)
-        } else {
-            views.setViewVisibility(R.id.widget_playlist_compact_quick_pick, View.VISIBLE)
-            views.setTextViewText(R.id.widget_playlist_compact_quick_pick_title, quickPick.title)
-            views.setWidgetTextColor(context, R.id.widget_playlist_compact_quick_pick_title, schemes) { it.onSurface }
-            views.setWidgetTint(context, R.id.widget_playlist_compact_quick_pick_play_bg, schemes) { it.primaryContainer }
-            views.setWidgetTint(context, R.id.widget_playlist_compact_quick_pick_play, schemes) { it.onPrimaryContainer }
-            views.setImageViewBitmap(
-                R.id.widget_playlist_compact_quick_pick_art,
-                quickPick.thumbnailUrl
-                    ?.let { loadBitmap(it, 180) }
-                    ?.let { getRoundedCornerBitmap(it) }
-                    ?: getFallbackArtwork(quickPick, schemes.current(context)),
-            )
-            views.setContentDescription(
+        views.removeAllViews(R.id.widget_playlist_compact_quick_picks)
+        picks.forEach { (quickPick, pickArtwork) ->
+            val row = RemoteViews(context.packageName, R.layout.widget_playlist_compact_pick)
+            row.setTextViewText(R.id.widget_playlist_compact_quick_pick_title, quickPick.title)
+            row.setWidgetTextColor(context, R.id.widget_playlist_compact_quick_pick_title, schemes) { it.onSurface }
+            row.setWidgetTint(context, R.id.widget_playlist_compact_quick_pick_play_bg, schemes) { it.primaryContainer }
+            row.setWidgetTint(context, R.id.widget_playlist_compact_quick_pick_play, schemes) { it.onPrimaryContainer }
+            row.setImageViewBitmap(R.id.widget_playlist_compact_quick_pick_art, pickArtwork)
+            row.setContentDescription(
                 R.id.widget_playlist_compact_quick_pick_play_container,
                 context.getString(R.string.widget_play_item, quickPick.title),
             )
-            views.setOnClickPendingIntent(R.id.widget_playlist_compact_quick_pick, getOpenTargetIntent(quickPick))
-            views.setOnClickPendingIntent(
-                R.id.widget_playlist_compact_quick_pick_play_container,
-                getPlayTargetIntent(quickPick),
-            )
+            row.setOnClickPendingIntent(R.id.widget_playlist_compact_quick_pick, getOpenTargetIntent(quickPick))
+            row.setOnClickPendingIntent(R.id.widget_playlist_compact_quick_pick_play_container, getPlayTargetIntent(quickPick))
+            views.addView(R.id.widget_playlist_compact_quick_picks, row)
         }
         return views
     }
@@ -435,10 +424,7 @@ class PlaylistWidgetManager(
         val displayCount =
             playlistWidgetDisplayCount(
                 quickPicks.size,
-                playlistWidgetQuickPickCapacity(
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
-                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
-                ),
+                quickPickCapacity(options),
             )
         val visiblePicks = quickPicks.take(displayCount)
         val visibleSlots = (0 until displayCount).toSet()
@@ -486,125 +472,24 @@ class PlaylistWidgetManager(
             else -> emptySet()
         }
 
-    private suspend fun buildQuickPicks(snapshot: QuickPickSnapshot? = quickPickSnapshot): List<QuickPick> =
-        withContext(Dispatchers.IO) {
-            snapshot ?: return@withContext emptyList()
-            val savedPlaylists = snapshot.playlists
-            val result = mutableListOf<QuickPick>()
-            val seen = mutableSetOf<String>()
-
-            fun add(item: QuickPick) {
-                val remoteId = item.targetId.takeIf { item.targetType == PlaylistWidgetReceiver.TARGET_TYPE_ONLINE }
-                if (result.size < 8 && seen.add(playlistWidgetPickKey(item.key, remoteId))) result += item
-            }
-
-            snapshot.speedDial
-                .asSequence()
-                .filter { it.type == "PLAYLIST" || it.type == "LOCAL_PLAYLIST" }
-                .takeWhile { result.size < 8 }
-                .forEach { item ->
-                    val builtin = BuiltinPlaylist.fromId(item.id)
-                    if (builtin != null) {
-                        val target = widgetPlaylistTarget(item.id, item.type == "LOCAL_PLAYLIST")
-                        add(
-                            QuickPick(
-                                target.key,
-                                target.type,
-                                target.id,
-                                item.title,
-                                libraryArtwork(builtin.collectionType ?: builtin.id, item.thumbnailUrl),
-                                if (builtin == BuiltinPlaylist.LIKED) R.drawable.ic_widget_heart_nav else R.drawable.ic_widget_play,
-                            ),
-                        )
-                    } else if (item.type == "LOCAL_PLAYLIST") {
-                        add(
-                            savedPlaylists.firstOrNull { it.id == item.id }?.toQuickPick() ?: QuickPick(
-                                "local:${item.id}",
-                                PlaylistWidgetReceiver.TARGET_TYPE_LOCAL,
-                                item.id,
-                                item.title,
-                                libraryArtwork(item.id, item.thumbnailUrl),
-                                R.drawable.ic_widget_play,
-                            ),
-                        )
-                    } else {
-                        val saved = savedPlaylists.firstOrNull { it.browseId == item.id || it.id == item.id }
-                        add(
-                            saved?.toQuickPick()
-                                ?: QuickPick(
-                                    "online:${item.id}",
-                                    PlaylistWidgetReceiver.TARGET_TYPE_ONLINE,
-                                    item.id,
-                                    item.title,
-                                    libraryArtwork(item.id, item.thumbnailUrl),
-                                    R.drawable.ic_widget_play,
-                                ),
-                        )
-                    }
-                }
-
-            savedPlaylists.asSequence().filter { it.browseId == null || it.isLocal }.takeWhile { result.size < 8 }.forEach {
-                add(
-                    it.toQuickPick(),
-                )
-            }
-            savedPlaylists.asSequence().filter { it.browseId != null && !it.isLocal }.takeWhile { result.size < 8 }.forEach {
-                add(
-                    it.toQuickPick(),
-                )
-            }
-
-            snapshot.likedSongs.takeIf { it.isNotEmpty() }?.let {
-                add(
-                    QuickPick(
-                        "auto:liked",
-                        PlaylistWidgetReceiver.TARGET_TYPE_LIKED,
-                        PlaylistWidgetReceiver.TARGET_TYPE_LIKED,
-                        context.getString(R.string.liked_songs),
-                        libraryArtwork("liked"),
-                        R.drawable.ic_widget_heart_nav,
-                    ),
-                )
-            }
-            snapshot.downloadedSongs.takeIf { it.isNotEmpty() }?.let {
-                add(
-                    QuickPick(
-                        "auto:downloaded",
-                        PlaylistWidgetReceiver.TARGET_TYPE_DOWNLOADED,
-                        PlaylistWidgetReceiver.TARGET_TYPE_DOWNLOADED,
-                        context.getString(R.string.downloaded_songs),
-                        libraryArtwork("downloaded"),
-                        R.drawable.ic_widget_play,
-                    ),
-                )
-            }
-            snapshot.topSongs.takeIf { it.isNotEmpty() }?.let {
-                add(
-                    QuickPick(
-                        "auto:top100",
-                        PlaylistWidgetReceiver.TARGET_TYPE_TOP,
-                        "100",
-                        context.getString(R.string.my_top),
-                        libraryArtwork("top100"),
-                        R.drawable.ic_widget_play,
-                    ),
-                )
-            }
-
-            result
+    private fun buildQuickPicks(snapshot: WidgetQuickPickSource? = quickPickSnapshot): List<QuickPick> {
+        val titles =
+            WidgetQuickPickTitles(
+                liked = context.getString(R.string.liked_songs),
+                downloaded = context.getString(R.string.downloaded_songs),
+                top = context.getString(R.string.my_top),
+            )
+        return snapshot?.quickPicks(titles).orEmpty().map {
+            val isLiked = it.targetType == PlaylistWidgetReceiver.TARGET_TYPE_LIKED
+            QuickPick(
+                key = it.key,
+                targetType = it.targetType,
+                targetId = it.targetId,
+                title = it.title,
+                thumbnailUrl = it.thumbnailUrl,
+                fallbackIconRes = if (isLiked) R.drawable.ic_widget_heart_nav else R.drawable.ic_widget_play,
+            )
         }
-
-    private fun PlaylistSnapshot.toQuickPick(): QuickPick {
-        val isOnline = browseId != null && !isLocal
-        val target = widgetPlaylistTarget(browseId ?: id, !isOnline)
-        return QuickPick(
-            key = target.key,
-            targetType = target.type,
-            targetId = target.id,
-            title = name,
-            thumbnailUrl = thumbnailUrl,
-            fallbackIconRes = R.drawable.ic_widget_play,
-        )
     }
 
     private suspend fun getCachedAlbumArt(artworkUri: String?): Bitmap? {
@@ -745,34 +630,6 @@ class PlaylistWidgetManager(
         action: String,
         requestCode: Int,
     ): PendingIntent = widgetActionPendingIntent(context, action, requestCode)
-
-    private data class QuickPickSnapshot(
-        val speedDial: List<SpeedDialSnapshot>,
-        val playlists: List<PlaylistSnapshot>,
-        val likedSongs: List<SongSnapshot>,
-        val downloadedSongs: List<SongSnapshot>,
-        val topSongs: List<SongSnapshot>,
-    )
-
-    private data class SpeedDialSnapshot(
-        val type: String,
-        val id: String,
-        val title: String,
-        val thumbnailUrl: String?,
-    )
-
-    private data class PlaylistSnapshot(
-        val id: String,
-        val browseId: String?,
-        val name: String,
-        val thumbnailUrl: String?,
-        val isLocal: Boolean,
-    )
-
-    private data class SongSnapshot(
-        val id: String,
-        val thumbnailUrl: String?,
-    )
 
     private data class QuickPick(
         val key: String,

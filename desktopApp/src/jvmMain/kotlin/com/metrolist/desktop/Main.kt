@@ -37,7 +37,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,7 +95,6 @@ import com.metrolist.desktop.deviceconnect.DesktopDeviceConnect
 import com.metrolist.desktop.di.composeStateModule
 import com.metrolist.desktop.history.HistoryRepository
 import com.metrolist.desktop.input.DesktopShortcutLayer
-import com.metrolist.desktop.input.desktopScrollConfig
 import com.metrolist.desktop.input.initializeLinuxX11Threading
 import com.metrolist.desktop.state.DesktopLocaleManager
 import com.metrolist.desktop.state.app.AppState
@@ -207,6 +205,7 @@ import com.metrolist.shared.generated.resources.technical_information
 import com.metrolist.shared.generated.resources.window_title_now_playing
 import com.metrolist.shared.generated.resources.youtube_session_expired_message
 import com.metrolist.shared.generated.resources.youtube_session_expired_title
+import com.metrolist.shared.network.WindowsTrustStore
 import com.metrolist.shared.playlist.PendingPlaylistAdds
 import com.metrolist.shared.scrobble.ScrobbleSessions
 import com.metrolist.shared.settings.AppLayout
@@ -217,7 +216,7 @@ import com.metrolist.shared.settings.awaitDesktopCredentialChanges
 import com.metrolist.shared.settings.defaultOpenTabRoot
 import com.metrolist.shared.settings.defaultOpenTabScreen
 import com.metrolist.shared.settings.desktopDefaultOpenTab
-import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.flushDesktopCredentialWarnings
 import com.metrolist.shared.settings.flushDesktopSettings
 import com.metrolist.shared.settings.recoverDesktopCredentials
@@ -236,6 +235,8 @@ import com.metrolist.shared.ui.components.HomeLoadingPlaceholder
 import com.metrolist.shared.ui.components.LoadingScreen
 import com.metrolist.shared.ui.components.LocalDownloadedSongIds
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
+import com.metrolist.shared.ui.components.PlaylistSaveFeedback
+import com.metrolist.shared.ui.components.PlaylistSnackbarHost
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.crash.CrashLogsScreen
 import com.metrolist.shared.ui.navigation.LocalNavigationContainerState
@@ -324,7 +325,6 @@ fun DesktopWindowScope.App(
         LocalPlaybackController provides playbackController,
         LocalDownloadedSongIds provides downloadedSongIds,
         LocalMouseScrollFactors provides desktopMouseScrollFactors(LocalDensity.current),
-        desktopScrollConfig(),
     ) {
         AppContent(navigator, onMaximized, toggleWindowFullscreen, checkDarkMode, isLinux)
     }
@@ -498,6 +498,11 @@ private fun DesktopWindowScope.AppContent(
                         UiState.showSignIn = false
                         UiState.showSwitchChannel = false
                         UiState.appRefreshKey++
+                    },
+                    onUseTokenLogin = {
+                        UiState.showSignIn = false
+                        UiState.showSwitchChannel = false
+                        UiState.showTokenLogin = true
                     },
                     isSwitchingChannel = isSwitchingChannel,
                 )
@@ -709,7 +714,8 @@ private fun DesktopWindowScope.AppContent(
             }
             YouTubeSyncSnackbar(AppState.snackbarHostState)
             val snackbarScheme = rememberUpdatedState(colorScheme)
-            SnackbarHost(AppState.snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter)) { data ->
+            PlaylistSaveFeedback(AppState.snackbarHostState)
+            PlaylistSnackbarHost(AppState.snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter)) { data ->
                 val scheme = snackbarScheme.value
                 Snackbar(
                     snackbarData = data,
@@ -1159,6 +1165,7 @@ private fun runDesktopApp(args: Array<String>) {
             "update=${javaVersion.update()} patch=${javaVersion.patch()}",
     )
     AppLogger.info("Main", "App Version: ${BuildConfig.APP_VERSION}")
+    WindowsTrustStore.installAsDefault()
     if (settings.enableLogging && System.getProperty("skiko.hardwareInfo.enabled") == null) {
         System.setProperty("skiko.hardwareInfo.enabled", "true")
     }
@@ -1574,7 +1581,7 @@ private fun runDesktopApp(args: Array<String>) {
         val windowTitle =
             if (backendReady) {
                 PlayerState.currentTrack?.takeIf { it.title.isNotBlank() }?.let { track ->
-                    val artists = track.artists.joinToString { it.displayName }
+                    val artists = track.artists.displayNames()
                     if (artists.isBlank()) track.title else stringResource(Res.string.window_title_now_playing, track.title, artists)
                 } ?: appTitle
             } else {

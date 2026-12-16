@@ -158,7 +158,6 @@ import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.CrossfadeArtwork
-import com.metrolist.shared.ui.components.ExplicitBadge
 import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.PlayerLikeShareButtons
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
@@ -497,10 +496,8 @@ internal fun TabletPlayerContent(
                                             cornerRadius = PlayerArtworkCornerRadius,
                                             fillContainer = true,
                                             showControls = showVideoSurface,
-                                            useSurfaceView = false,
                                             showPlaceholder = showVideoSurface,
                                             onFullscreenClick = onToggleFullscreen,
-                                            onPiPClick = { platform.enterPictureInPicture(isPlaying = isPlaying, hasVideo = true) },
                                         )
                                     }
                                 }
@@ -958,6 +955,7 @@ internal fun LandscapePlayerContent(
     isVideoModeResolving: Boolean = false,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    fullscreenSwipeState: FullscreenArtworkSwipeState? = null,
     onClose: (() -> Unit)? = null,
     // Overlays compact controls on a fullscreen canvas and on the cover beside fullscreen lyrics.
     overlayControls: Boolean = false,
@@ -1158,25 +1156,20 @@ internal fun LandscapePlayerContent(
         // Title, artist and small transport placed over the canvas or the cover beside fullscreen lyrics.
         val overlayNowPlaying: @Composable (Modifier) -> Unit = { modifier ->
             Column(modifier) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (currentSong?.isExplicit == true) {
-                        ExplicitBadge(Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = currentSong?.title ?: stringResource(Res.string.unknown),
-                        style = if (compactHeight) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier =
-                            Modifier.clickable(enabled = currentSong?.albumId != null) {
-                                currentSong?.albumId?.let(onNavigateToAlbum)
-                            },
-                    )
-                }
+                Text(
+                    text = currentSong?.title ?: stringResource(Res.string.unknown),
+                    style = if (compactHeight) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier.clickable(enabled = currentSong?.albumId != null) {
+                            currentSong?.albumId?.let(onNavigateToAlbum)
+                        },
+                )
                 PlayerArtistLine(
                     artists = currentSong?.artists,
+                    isExplicit = currentSong?.isExplicit == true,
                     onNavigateToArtist = onNavigateToArtist,
                     iterations = if (LocalPlayerContentActive.current) 1 else 0,
                     style = MaterialTheme.typography.bodyLarge,
@@ -1443,6 +1436,7 @@ internal fun LandscapePlayerContent(
                                     onPrevious = viewModel::previous,
                                     onNext = viewModel::next,
                                     swipeEdgePadding = artworkSwipeEdgePadding,
+                                    fullscreenSwipeState = fullscreenSwipeState,
                                     modifier =
                                         (
                                             if (usesFullscreenThumbnail || usesCanvasThumbnail) {
@@ -1506,10 +1500,8 @@ internal fun LandscapePlayerContent(
                                             cornerRadius = PlayerArtworkCornerRadius,
                                             fillContainer = true,
                                             showControls = showVideoSurface,
-                                            useSurfaceView = false,
                                             showPlaceholder = showVideoSurface,
                                             onFullscreenClick = onToggleFullscreen,
-                                            onPiPClick = { platform.enterPictureInPicture(isPlaying = isPlaying, hasVideo = true) },
                                         )
                                     }
                                 }
@@ -1625,42 +1617,37 @@ internal fun LandscapePlayerContent(
                                     }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (currentSong?.isExplicit == true) {
-                                            ExplicitBadge(Modifier.size(if (compactHeight) 16.dp else 18.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                        }
-                                        Text(
-                                            text = currentSong?.title ?: stringResource(Res.string.unknown),
-                                            style =
-                                                if (compactHeight) {
-                                                    MaterialTheme.typography.titleLarge
-                                                } else {
-                                                    MaterialTheme.typography.headlineSmall
-                                                },
-                                            color = controlsColor,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier =
-                                                Modifier
-                                                    .weight(1f)
-                                                    .clipToBounds()
-                                                    .clickable(enabled = currentSong?.albumId != null) {
-                                                        currentSong?.albumId?.let(onNavigateToAlbum)
-                                                    }.then(
-                                                        currentSong?.let { song ->
-                                                            rememberTrackMarquee(
-                                                                trackId = song.id,
-                                                                enabled = LocalPlayerContentActive.current,
-                                                                initialDelayMillis = 3000L,
-                                                            )
-                                                        } ?: Modifier,
-                                                    ),
-                                        )
-                                    }
+                                    Text(
+                                        text = currentSong?.title ?: stringResource(Res.string.unknown),
+                                        style =
+                                            if (compactHeight) {
+                                                MaterialTheme.typography.titleLarge
+                                            } else {
+                                                MaterialTheme.typography.headlineSmall
+                                            },
+                                        color = controlsColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clipToBounds()
+                                                .clickable(enabled = currentSong?.albumId != null) {
+                                                    currentSong?.albumId?.let(onNavigateToAlbum)
+                                                }.then(
+                                                    currentSong?.let { song ->
+                                                        rememberTrackMarquee(
+                                                            trackId = song.id,
+                                                            enabled = LocalPlayerContentActive.current,
+                                                            initialDelayMillis = 3000L,
+                                                        )
+                                                    } ?: Modifier,
+                                                ),
+                                    )
                                     PlayerArtistLine(
                                         artists = currentSong?.artists,
+                                        isExplicit = currentSong?.isExplicit == true,
                                         onNavigateToArtist = onNavigateToArtist,
                                         iterations = if (LocalPlayerContentActive.current) 1 else 0,
                                         style =

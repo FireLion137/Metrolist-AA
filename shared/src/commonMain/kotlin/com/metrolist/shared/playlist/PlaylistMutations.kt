@@ -5,7 +5,7 @@ import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.PlaylistEntity
 import com.metrolist.shared.db.entities.PlaylistSongMap
-import com.metrolist.shared.db.upsertHistorySong
+import com.metrolist.shared.db.upsertHistorySongs
 import com.metrolist.shared.db.withDatabaseTransaction
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.SongItem
@@ -13,13 +13,9 @@ import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.playlist.LibraryDeletionTracker
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -75,6 +71,7 @@ suspend fun removeSongsFromStoredPlaylist(
     repository: YouTubeRepository,
     playlistId: String,
     songs: List<SongItem>,
+    allOccurrences: Boolean = false,
 ): Result<Unit> =
     playlistMutation {
         if (songs.isEmpty()) return@playlistMutation
@@ -89,8 +86,11 @@ suspend fun removeSongsFromStoredPlaylist(
                 if (entity != null) check(entity.isEditable)
                 val localId = entity?.id ?: playlistId
 
+                val removeAllLocal = allOccurrences && remoteId == null
                 val playlistSongs =
-                    if (entity != null || playlistId.startsWith("LP")) {
+                    if (removeAllLocal) {
+                        emptyList()
+                    } else if (entity != null || playlistId.startsWith("LP")) {
                         database.dao().playlistSongs(localId).first()
                     } else {
                         database.dao().findPlaylistEntity(playlistId.removePrefix("VL"))?.let {
@@ -98,9 +98,17 @@ suspend fun removeSongsFromStoredPlaylist(
                         } ?: emptyList()
                     }
                 val available = playlistSongs.toMutableList()
+                val targets =
+                    if (removeAllLocal) {
+                        emptyList()
+                    } else if (allOccurrences) {
+                        songs.flatMap { song -> List(available.count { it.map.songId == song.id }) { song } }
+                    } else {
+                        songs
+                    }
 
                 val matchedPairs =
-                    songs.map { song ->
+                    targets.map { song ->
                         val occurrence =
                             if (remoteId == null && song.playlistLocalMappingId != null) {
                                 available.firstOrNull { it.map.id == song.playlistLocalMappingId && it.map.songId == song.id }
@@ -133,8 +141,15 @@ suspend fun removeSongsFromStoredPlaylist(
                     database.withDatabaseTransaction {
                         val dao = database.dao()
                         val currentEntity = dao.findPlaylistEntity(targetLocalId) ?: return@withDatabaseTransaction
-                        val occurrenceIds = matchedEntities.mapTo(mutableSetOf()) { it.map.id }
                         val allMappings = dao.playlistSongMaps(targetLocalId, Int.MIN_VALUE)
+                        val occurrenceIds =
+                            if (removeAllLocal) {
+                                // Imports can commit new occurrences without taking playlistAddMutex.
+                                val songIds = songs.mapTo(mutableSetOf()) { it.id }
+                                allMappings.mapNotNullTo(mutableSetOf()) { if (it.songId in songIds) it.id else null }
+                            } else {
+                                matchedEntities.mapTo(mutableSetOf()) { it.map.id }
+                            }
                         val currentMappings = allMappings.filter { it.id in occurrenceIds }
                         dao.deletePlaylistMappings(targetLocalId, currentMappings.map { it.id })
                         var removedBefore = 0
@@ -153,7 +168,7 @@ suspend fun removeSongsFromStoredPlaylist(
                         dao.update(
                             currentEntity.copy(
                                 remoteSongCount =
-                                    if (remoteId != null && currentMappings.size != songs.size) {
+                                    if (remoteId != null && currentMappings.size != targets.size) {
                                         null
                                     } else {
                                         currentEntity.remoteSongCount?.let { (it - currentMappings.size).coerceAtLeast(0) }
@@ -166,6 +181,20 @@ suspend fun removeSongsFromStoredPlaylist(
                 remoteId ?: localId
             }
         PlaylistChanges.notifyChanged(changedId)
+    }
+
+// Removes every occurrence, so a playlist the chooser leaves unchecked no longer contains the song.
+suspend fun removeSongFromStoredPlaylist(
+    database: MusicDatabase,
+    repository: YouTubeRepository,
+    playlistId: String,
+    song: SongItem,
+): Result<Unit> =
+    playlistMutation {
+        val entity = checkNotNull(database.dao().findPlaylistEntity(playlistId))
+        // The song may come from another playlist's screen, whose item identifiers would match nothing here.
+        val plain = song.copy(playlistLocalMappingId = null, playlistSetVideoId = null)
+        removeSongsFromStoredPlaylist(database, repository, entity.id, listOf(plain), allOccurrences = true).getOrThrow()
     }
 
 suspend fun moveSongInLocalPlaylist(
@@ -487,58 +516,35 @@ private suspend fun updateLocalPlaylist(
 // shortcut: Serialize membership checks and additions; use per-playlist locks if imports need parallelism.
 internal val playlistAddMutex = Mutex()
 
-data class PlaylistAddBatchResult(
-    val addedCount: Int,
-    val failure: Throwable? = null,
-)
-
-suspend fun addSongsToLocalPlaylist(
+internal suspend fun appendPlaylistSongs(
     database: MusicDatabase,
     playlistId: String,
     songs: List<SongItem>,
-    allowFirstDuplicate: Boolean = false,
-): PlaylistAddBatchResult {
-    currentCoroutineContext().ensureActive()
-    return playlistAddMutex.withLock {
-        currentCoroutineContext().ensureActive()
-        withContext(NonCancellable) {
-            val result =
-                try {
-                    database.withDatabaseTransaction {
-                        val dao = database.dao()
-                        val entity = checkNotNull(dao.findPlaylistEntity(playlistId))
-                        check(entity.isEditable && remotePlaylistId(entity, playlistId) == null)
-                        var position = dao.nextPlaylistPosition(entity.id)
-                        val count = entity.remoteSongCount ?: dao.localPlaylistSongCount(entity.id)
-                        var added = 0
-                        var failure: Exception? = null
-                        for (song in songs.take(100)) {
-                            if (!(added == 0 && allowFirstDuplicate) && dao.checkInPlaylist(entity.id, song.id) > 0) {
-                                failure = PlaylistSongAlreadyPresentException()
-                                break
-                            }
-                            dao.upsertHistorySong(song)
-                            dao.insert(PlaylistSongMap(playlistId = entity.id, songId = song.id, position = position++))
-                            added++
-                        }
-                        if (added > 0) {
-                            dao.update(
-                                entity.copy(
-                                    remoteSongCount = count + added,
-                                    lastUpdateTime = Clock.System.now().toLocalDateTime(TimeZone.UTC),
-                                ),
-                            )
-                        }
-                        PlaylistAddBatchResult(added, failure)
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    PlaylistAddBatchResult(0, error)
-                }
-            if (result.addedCount > 0) PlaylistChanges.notifyChanged(playlistId)
-            result
+    pendingAccountKey: String?,
+) {
+    database.withDatabaseTransaction {
+        val dao = database.dao()
+        val entity = checkNotNull(dao.findPlaylistEntity(playlistId))
+        check(entity.isEditable)
+        var position = dao.nextPlaylistPosition(entity.id)
+        val count = entity.remoteSongCount ?: dao.localPlaylistSongCount(entity.id)
+        dao.upsertHistorySongs(songs)
+        for (song in songs) {
+            dao.insert(
+                PlaylistSongMap(
+                    playlistId = entity.id,
+                    songId = song.id,
+                    position = position++,
+                    pendingAccountKey = pendingAccountKey,
+                ),
+            )
         }
+        dao.update(
+            entity.copy(
+                remoteSongCount = count + songs.size,
+                lastUpdateTime = Clock.System.now().toLocalDateTime(TimeZone.UTC),
+            ),
+        )
     }
 }
 
@@ -550,6 +556,7 @@ suspend fun addSongToStoredPlaylist(
     allowDuplicate: Boolean = false,
 ): Result<Unit> =
     playlistMutation {
+        val session = repository.playbackTrackingSession()
         playlistAddMutex.withLock {
             val entity =
                 database.dao().findPlaylistEntity(playlistId)
@@ -562,37 +569,18 @@ suspend fun addSongToStoredPlaylist(
             if (!allowDuplicate && database.dao().checkInPlaylist(targetLocalId, song.id) > 0) {
                 throw PlaylistSongAlreadyPresentException()
             }
+            if (remoteId != null) repository.checkPlaylistSession(session)
             // Offline, a non-duplicate add is only stored, and PendingPlaylistAdds sends it once the network returns. It has not
             // reached YouTube before then, so removing it stays local. The key comes from the InnerTube session the resend checks.
             val pendingAccountKey =
-                repository.playbackReportingAccountKey()?.takeIf {
+                repository.playbackReportingAccountKey(session)?.takeIf {
                     remoteId != null && !allowDuplicate && !PlaybackNetworkStateStore.current.connected
                 }
             if (remoteId != null && pendingAccountKey == null) {
-                repository.addToPlaylist(remoteId, song.id, allowDuplicate = allowDuplicate, notifyChange = false).getOrThrow()
+                repository.addToPlaylistLocked(remoteId, song.id, allowDuplicate, notifyChange = false, session = session).getOrThrow()
             }
 
-            database.withDatabaseTransaction {
-                val dao = database.dao()
-                dao.upsertHistorySong(song)
-                val currentEntity = checkNotNull(dao.findPlaylistEntity(targetLocalId))
-                val nextPosition = dao.nextPlaylistPosition(targetLocalId)
-                val currentCount = currentEntity.remoteSongCount ?: dao.localPlaylistSongCount(targetLocalId)
-                dao.insert(
-                    PlaylistSongMap(
-                        playlistId = targetLocalId,
-                        songId = song.id,
-                        position = nextPosition,
-                        pendingAccountKey = pendingAccountKey,
-                    ),
-                )
-                dao.update(
-                    currentEntity.copy(
-                        remoteSongCount = currentCount + 1,
-                        lastUpdateTime = Clock.System.now().toLocalDateTime(TimeZone.UTC),
-                    ),
-                )
-            }
+            appendPlaylistSongs(database, targetLocalId, listOf(song), pendingAccountKey)
             PlaylistChanges.notifyChanged(remoteId ?: targetLocalId)
         }
     }
@@ -636,7 +624,7 @@ suspend fun createStoredLocalPlaylist(
         entity
     }
 
-private suspend fun <T> playlistMutation(block: suspend () -> T): Result<T> =
+internal suspend fun <T> playlistMutation(block: suspend () -> T): Result<T> =
     try {
         Result.success(block())
     } catch (error: CancellationException) {

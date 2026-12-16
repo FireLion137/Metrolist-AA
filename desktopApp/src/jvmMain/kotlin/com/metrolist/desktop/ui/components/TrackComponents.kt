@@ -98,6 +98,7 @@ import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.settings.ArtistNameAliases
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.displayTitle
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
@@ -107,6 +108,7 @@ import com.metrolist.shared.ui.components.animateCurrentSongColors
 import com.metrolist.shared.ui.components.animatedCurrentSongArtworkShape
 import com.metrolist.shared.ui.components.currentSongSemantics
 import com.metrolist.shared.ui.components.images.AsyncImage
+import com.metrolist.shared.ui.components.isHiddenByAiLabel
 import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.playbackMarquee
 import com.metrolist.shared.ui.components.rememberCurrentSongArtworkRotation
@@ -167,10 +169,12 @@ fun SongMetadataRow(
                 modifier = Modifier.size(10.dp),
             )
         }
+        if (song.isExplicit) ExplicitBadge()
+        SongDownloadBadge(song.id, colorScheme)
         Text(
             text =
                 buildString {
-                    append(effectiveSong.artists.joinToString { it.displayName })
+                    append(effectiveSong.artists.displayNames())
                     effectiveSong.duration?.let {
                         if (isNotEmpty()) append(" ·\u00a0")
                         append(formatDuration(it * 1000))
@@ -182,8 +186,6 @@ fun SongMetadataRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.playbackMarquee(),
         )
-
-        SongDownloadBadge(song.id, colorScheme)
     }
 }
 
@@ -262,6 +264,7 @@ fun YTListItem(
     onDeletePlaylist: ((PlaylistItem) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    if (item.isHiddenByAiLabel()) return
     val enabled = !item.isUnavailable
     val contextMenu = rememberCursorContextMenuState()
     val hoverIS = remember { MutableInteractionSource() }
@@ -384,7 +387,6 @@ fun YTListItem(
             Column(Modifier.weight(1f)) {
                 ListItemTitle(
                     text = (item as? SongItem)?.let { SongMetadataState.displayed(it) }?.title ?: item.displayTitle,
-                    isExplicit = (item as? SongItem)?.isExplicit == true,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     color = contentColor,

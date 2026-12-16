@@ -30,6 +30,7 @@ import com.metrolist.shared.constants.AndroidCustomFontFileKey
 import com.metrolist.shared.constants.AndroidCustomFontNameKey
 import com.metrolist.shared.constants.AndroidLastStorageAuditKey
 import com.metrolist.shared.constants.AndroidLastTrackedPlaylistSyncKey
+import com.metrolist.shared.constants.AndroidRefreshRateModeKey
 import com.metrolist.shared.constants.AndroidStorageAuditLocationKey
 import com.metrolist.shared.constants.AnimatedArtworkCacheSizeKey
 import com.metrolist.shared.constants.AnimatedCoverCacheJsonKey
@@ -327,23 +328,17 @@ class Settings(
         }
     }
 
-    private var sleepTimerDefaultMinutes by preference(SleepTimerDefaultMinutesKey, 15)
-    private var sleepTimerDefaultFinishCurrentSong by preference(SleepTimerDefaultFinishCurrentSongKey, false)
-    private var sleepTimerDefaultFadeOut by preference(SleepTimerDefaultFadeOutKey, false)
+    private val sleepTimerDefaultMinutes by preference(SleepTimerDefaultMinutesKey, 15)
+    private val sleepTimerDefaultFinishCurrentSong by preference(SleepTimerDefaultFinishCurrentSongKey, false)
+    private val sleepTimerDefaultFadeOut by preference(SleepTimerDefaultFadeOutKey, false)
 
-    var sleepTimerDefaults: SleepTimerDefaults
+    val sleepTimerDefaults: SleepTimerDefaults
         get() =
-            if (sleepTimerDefaultMinutes in 1..1439) {
-                SleepTimerDefaults(sleepTimerDefaultMinutes, sleepTimerDefaultFinishCurrentSong, sleepTimerDefaultFadeOut)
-            } else {
-                SleepTimerDefaults()
-            }
-        set(value) {
-            require(value.durationMinutes in 1..1439)
-            sleepTimerDefaultMinutes = value.durationMinutes
-            sleepTimerDefaultFinishCurrentSong = value.finishCurrentSong
-            sleepTimerDefaultFadeOut = value.fadeOut
-        }
+            SleepTimerDefaults(
+                durationMinutes = sleepTimerDefaultMinutes.takeIf { it in 1..1439 } ?: SleepTimerDefaults().durationMinutes,
+                finishCurrentSong = sleepTimerDefaultFinishCurrentSong,
+                fadeOut = sleepTimerDefaultFadeOut,
+            )
 
     var autoBackupEnabled by preference(AutoBackupEnabledKey, false)
     var autoBackupFrequency by preference(AutoBackupFrequencyKey, AutoBackupFrequency.WEEKLY.name)
@@ -484,6 +479,7 @@ class Settings(
     var immersivePlayer by preference(false)
     var isExpanded by preference(false)
     var densityScaleFactor by preference(DensityScaleKey, 1f)
+    var androidRefreshRateMode by preference(AndroidRefreshRateModeKey, AndroidRefreshRateMode.SYSTEM)
     var enableLandscapeScaling by preference(EnableLandscapeScalingKey, false)
     var multilineSongTitles by preference(MultilineSongTitlesKey, false)
     var forceBottomNavBar by preference(ForceBottomNavBarKey, false)
@@ -1586,6 +1582,8 @@ internal val retiredPortableSettingTypes =
         CanvasCacheSizeKey to SettingType.INT,
         AnimatedCoverCacheSizeKey to SettingType.INT,
         "keepScreenOn" to SettingType.BOOLEAN,
+        "sleepTimerDefaultAtTimeOfDay" to SettingType.BOOLEAN,
+        "sleepTimerDefaultTimeOfDayMinutes" to SettingType.INT,
         PromptContinuePlaybackKey to SettingType.BOOLEAN,
         "useLoginForBrowse" to SettingType.BOOLEAN,
         "enableAppleMusicArtwork" to SettingType.BOOLEAN,

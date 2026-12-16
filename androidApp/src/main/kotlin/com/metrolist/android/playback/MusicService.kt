@@ -140,6 +140,7 @@ import com.metrolist.shared.playback.TokenlessStreamRenewal
 import com.metrolist.shared.playback.asManuallyAddedQueueItem
 import com.metrolist.shared.playback.enqueueOrStartQueue
 import com.metrolist.shared.playback.findPlaybackHttpStatusCode
+import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.playback.isMediaTransportFailure
 import com.metrolist.shared.playback.observePlaybackCheckpoints
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
@@ -153,6 +154,7 @@ import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.getAutomotivePinnedPlaylists
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -772,6 +774,9 @@ class MusicService :
                 onRemoteSeek = ::seekCastTo,
                 onRemoteVolumeChange = ::setCastVolume,
                 onQueueChanged = ::synchronizeMediaSessionQueue,
+                onLocalQueueEdit = { previousEntries, positionMs ->
+                    AndroidDeviceConnect.manager.remote.localQueueEdited(previousEntries, player.queueSnapshot(), positionMs)
+                },
                 onQueueCleared = ::clearPersistedPlaybackState,
                 onExplicitPlay = {
                     Settings.shared.pendingContinuePlayback = false
@@ -823,6 +828,10 @@ class MusicService :
                 player =
                     MusicSleepTimerPlayer(
                         player,
+                        queueState =
+                            combine(player.queueState, queueCoordinator.playlistPageState) { queue, page ->
+                                queue.copy(hasQueueContinuation = page?.hasMore == true)
+                            },
                         pausePlayback = { media3Player?.pause() },
                         hasRemotePlaybackRoute = { castManager.state.value.isConnected || AndroidDeviceConnect.manager.remote.isFollowing },
                         isFadeOutEnabled = { sleepTimerController.state.value.fadeOut },
@@ -2006,7 +2015,7 @@ class MusicService :
             val removed = audioCacheManager.removeCorruptCache(videoId)
             PlaybackEventLog.warn(
                 PlaybackEventKind.RECOVERY,
-                "Android cached audio could not be parsed.",
+                "Android cached audio was corrupt or incomplete.",
                 videoId = videoId,
                 details = mapOf("cacheRemoved" to removed.toString()),
                 error = failure.cause,
@@ -3720,8 +3729,9 @@ class MusicService :
         }
 
     internal fun playFromSearch(request: VoiceSearchRequest) {
+        val generation = PlaybackSelections.reserve()
         serviceScope.launch {
-            val generation = automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked)
+            automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked, generation)
             val result =
                 try {
                     resolveVoicePlayback(request, generation)
@@ -4277,7 +4287,10 @@ class MusicService :
                     if (query != null) {
                         val queue = resolveVoiceSongs(voiceSearchRequest(query, item.requestMetadata.extras))
                         queue.playlistPage?.let { page ->
-                            GlobalYouTubeRepository.instance.completePlaylistPage(page, applyContentFilters = false).songs
+                            GlobalYouTubeRepository.instance
+                                .completePlaylistPage(page, applyContentFilters = false)
+                                .songs
+                                .fromPlaylist(queue.songs.firstOrNull()?.queuePlaylistId)
                         } ?: queue.songs
                     } else {
                         automotiveLibrary.resolveAddition(item)
@@ -4296,10 +4309,10 @@ class MusicService :
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
-            serviceScope.future {
-                val generation =
-                    if (isForPlayback) automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked) else null
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val generation = if (isForPlayback) PlaybackSelections.reserve() else null
+            return serviceScope.future {
+                if (generation != null) automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked, generation)
                 (application as App).startup.await()
                 if (generation != null) return@future resolveVoicePlayback(VoiceSearchRequest(""), generation)
 
@@ -4312,6 +4325,7 @@ class MusicService :
                     player.currentPosition.value,
                 )
             }
+        }
 
         override fun onSetMediaItems(
             session: MediaSession,
@@ -4319,18 +4333,16 @@ class MusicService :
             mediaItems: MutableList<MediaItem>,
             startIndex: Int,
             startPositionMs: Long,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
-            serviceScope.future {
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            // Reserve arrival order now. Untrusted controllers must pass queue validation before taking over.
+            val requestGeneration = PlaybackSelections.reserve()
+            return serviceScope.future {
                 val canBrowse = canBrowseLibrary(session, controller)
                 val isAssistant = isAssistantController(controller)
                 val canReplaceQueue = canBrowse || isAssistant
-                val requestGeneration =
-                    if (canReplaceQueue) {
-                        automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked)
-                    } else {
-                        // Preserve arrival order without superseding playback before the queue entry is verified.
-                        automotivePlaybackRequestGate.reserveGeneration()
-                    }
+                if (canReplaceQueue) {
+                    automotivePlaybackRequestGate.start(AndroidListenTogetherManager.isGuestPlaybackLocked, requestGeneration)
+                }
                 (application as App).startup.await()
                 // Legacy controllers can connect before the saved queue is available for item lookup.
                 awaitPlaybackRestore()
@@ -4444,6 +4456,7 @@ class MusicService :
                     canApply = playable != null && !AndroidListenTogetherManager.isGuestPlaybackLocked,
                 )
             }
+        }
     }
 
     private fun syncDiscordState() {
@@ -4472,7 +4485,7 @@ class MusicService :
                 playing = isPlaying,
             )
 
-        val artistName = song.artists.joinToString { it.displayName }.ifEmpty { getString(R.string.unknown_artist) }
+        val artistName = song.artists.displayNames().ifEmpty { getString(R.string.unknown_artist) }
         val songTitle = song.title
 
         val settings = Settings.shared

@@ -21,7 +21,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,46 +29,47 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.metrolist.desktop.state.app.AppState
 import com.metrolist.desktop.state.app.UiState
 import com.metrolist.desktop.state.auth.AuthState
 import com.metrolist.desktop.state.content.LibraryContentState
 import com.metrolist.desktop.state.playback.PlayerState
-import com.metrolist.desktop.state.playback.PlaylistAdditionStopped
 import com.metrolist.desktop.ui.screens.PlaylistNameDialog
 import com.metrolist.shared.generated.resources.Res
-import com.metrolist.shared.generated.resources.added_songs_to_playlist
 import com.metrolist.shared.generated.resources.could_not_add_to_playlist
 import com.metrolist.shared.generated.resources.create_playlist_dialog_title
 import com.metrolist.shared.generated.resources.error_unknown
 import com.metrolist.shared.generated.resources.no_editable_playlists
-import com.metrolist.shared.generated.resources.playlist_add_progress
-import com.metrolist.shared.generated.resources.playlist_add_stopped
-import com.metrolist.shared.generated.resources.playlist_add_uncertain
 import com.metrolist.shared.generated.resources.playlist_create_action
 import com.metrolist.shared.generated.resources.sign_in
 import com.metrolist.shared.generated.resources.sign_in_to_add_playlists
 import com.metrolist.shared.model.PlaylistItem
+import com.metrolist.shared.model.PlaylistPickerSort
 import com.metrolist.shared.model.exactSongCount
 import com.metrolist.shared.model.sortedForPlaylistPicker
+import com.metrolist.shared.playlist.PlaylistDestination
 import com.metrolist.shared.settings.HiddenLibraryItem
 import com.metrolist.shared.settings.HiddenLibraryItems
+import com.metrolist.shared.settings.LibraryContentSort
 import com.metrolist.shared.settings.LibraryFilterType
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.Dialog
 import com.metrolist.shared.ui.components.PlaylistChoice
 import com.metrolist.shared.ui.components.PlaylistChooserContent
+import com.metrolist.shared.ui.components.PlaylistDuplicatePrompt
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.libraryArtwork
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.theme.MdSpacing
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -86,11 +86,17 @@ fun AddToPlaylistDialog() {
     val sort = Settings.shared.playlistPickerSort
     val direction = Settings.shared.playlistPickerSortDirection
     val librarySorting = Settings.shared.librarySorting(LibraryFilterType.PLAYLISTS)
+    val lastPlays =
+        if (sort == PlaylistPickerSort.LIBRARY && librarySorting.sort == LibraryContentSort.RECENTLY_PLAYED) {
+            SongMetadataState.playlistLastPlays().orEmpty()
+        } else {
+            emptyMap()
+        }
     val manualOrder = Settings.shared.libraryManualOrder
     // Saved online playlists are not editable while signed out; they follow the selectable ones and only show membership.
     val readOnlyIds = remember(playlists) { playlists.filterNot(PlaylistItem::isEditable).mapTo(mutableSetOf()) { it.id } }
     val sortedPlaylists =
-        remember(playlists, sort, direction, librarySorting, manualOrder) {
+        remember(playlists, sort, direction, librarySorting, lastPlays, manualOrder) {
             val (selectable, readOnly) = playlists.partition(PlaylistItem::isEditable)
             listOf(selectable, readOnly).flatMap { group ->
                 group.sortedForPlaylistPicker(
@@ -103,15 +109,20 @@ fun AddToPlaylistDialog() {
                     id = { it.id },
                     librarySorting = librarySorting,
                     manualOrder = manualOrder,
+                    lastPlays = lastPlays,
                     playtime = { it.playtime },
                 )
             }
         }
     var selectedIds by remember(songs) { mutableStateOf(emptySet<String>()) }
-    var completedIds by remember(songs) { mutableStateOf(emptySet<String>()) }
+    val save = remember(songs) { PlayerState.newPlaylistSave() }
+    val prompt = remember(songs) { PlaylistDuplicatePrompt() }
+    val scope = rememberCoroutineScope()
     var failedIds by remember(songs) { mutableStateOf(emptySet<String>()) }
+    var deselectedIds by remember(songs) { mutableStateOf(emptySet<String>()) }
+    var removing by remember(songs) { mutableStateOf(false) }
+    var removedIds by remember(songs) { mutableStateOf(emptySet<String>()) }
     var addErrorPlaylist by remember(songs) { mutableStateOf<String?>(null) }
-    var additionStopped by remember(songs) { mutableStateOf<PlaylistAdditionStopped?>(null) }
     var addInProgress by remember(songs) { mutableStateOf(false) }
     var creating by remember(songs) { mutableStateOf(false) }
     var name by remember(songs) { mutableStateOf("") }
@@ -126,21 +137,50 @@ fun AddToPlaylistDialog() {
         PlayerState.dismissAddToPlaylist()
     }
 
-    fun notifyAdded(playlistName: String) {
-        AppState.scope.launch {
-            AppState.snackbarHostState.showSnackbar(
-                getPluralString(Res.plurals.added_songs_to_playlist, songs.size, songs.size, playlistName),
-                duration = SnackbarDuration.Short,
-            )
+    fun submit(
+        destinations: List<PlaylistDestination>,
+        onPrepared: () -> Unit = PlayerState::dismissAddToPlaylist,
+    ) {
+        if (destinations.isEmpty()) {
+            PlayerState.dismissAddToPlaylist()
+            return
+        }
+        scope.launch {
+            try {
+                val start = save.prepare(destinations, songs, prompt::choose)
+                onPrepared()
+                start()
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                addInProgress = false
+                addErrorPlaylist = destinations.joinToString { it.name }
+            }
         }
     }
 
-    fun onAdded(playlistName: String) {
-        PlayerState.dismissAddToPlaylist()
-        notifyAdded(playlistName)
+    val membership =
+        playlists
+            .filter { it.id.removePrefix("VL") in PlayerState.userPlaylistMembership && it.id !in removedIds }
+            .mapTo(mutableSetOf()) { it.id }
+    // A single song starts checked in the local playlists that contain it; unchecking one removes it on confirm.
+    // Only rows keyed by a stored local ID have membership read from the database; imported copies use their source's ID.
+    val removableIds =
+        if (songs.size == 1) {
+            playlists
+                .filter { it.isLocal && it.isEditable && it.id.startsWith("LP") && it.id in membership }
+                .mapTo(mutableSetOf()) { it.id }
+        } else {
+            emptySet()
+        }
+
+    fun addSelected() {
+        submit(
+            sortedPlaylists
+                .filter { it.id in selectedIds && it.id !in removableIds && it.id !in readOnlyIds }
+                .map { PlaylistDestination(it.id, it.title, it.isLocal) },
+        )
     }
 
-    val membership = playlists.filter { it.id.removePrefix("VL") in PlayerState.userPlaylistMembership }.mapTo(mutableSetOf()) { it.id }
     Dialog(onDismissRequest = ::dismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             PlaylistChooserContent(
@@ -155,64 +195,59 @@ fun AddToPlaylistDialog() {
                         )
                     },
                 membership = membership,
-                disabledIds = membership,
                 readOnlyIds = readOnlyIds,
+                removableIds = removableIds,
                 onDismiss = ::dismiss,
                 onChoosePlaylist = { id ->
-                    selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    if (id in removableIds) {
+                        // A row picked before its membership loaded is no longer an addition.
+                        selectedIds = selectedIds - id
+                        deselectedIds = if (id in deselectedIds) deselectedIds - id else deselectedIds + id
+                    } else {
+                        deselectedIds = deselectedIds - id
+                        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                    }
                     failedIds = failedIds - id
                 },
-                selectedIds = selectedIds,
-                completedIds = completedIds,
+                selectedIds = (selectedIds - removableIds) + (removableIds - deselectedIds),
                 failedIds = failedIds,
                 busy = addInProgress,
-                onAdd = {
+                onAdd = add@{
+                    // A reload clears the playlist list, so neither plan can be built until it returns.
+                    if (PlayerState.isUserPlaylistsLoading) return@add
                     addErrorPlaylist = null
-                    additionStopped = null
                     failedIds = emptySet()
                     addInProgress = true
-                    PlayerState.addToPlaylists(
-                        playlistIds =
-                            sortedPlaylists
-                                .filter {
-                                    it.id in selectedIds && it.id !in completedIds && it.id !in membership && it.id !in readOnlyIds
-                                }.map { it.id },
-                        songs = songs,
-                        onPlaylistAdded = { id ->
-                            completedIds = completedIds + id
-                            playlists.firstOrNull { it.id == id }?.let { notifyAdded(it.title) }
-                        },
-                        onResult = { id, result ->
-                            addInProgress = false
-                            result.fold(
-                                onSuccess = { dismiss() },
-                                onFailure = {
-                                    additionStopped = it as? PlaylistAdditionStopped
-                                    addErrorPlaylist = playlists.firstOrNull { playlist -> playlist.id == id }?.title
+                    // Unchecks were validated when made, so a membership or list reload in progress cannot drop them.
+                    val removals = deselectedIds.toList()
+                    if (removals.isEmpty()) {
+                        addSelected()
+                    } else {
+                        removing = true
+                        PlayerState.removeFromPlaylists(
+                            playlistIds = removals,
+                            song = songs.single(),
+                            onPlaylistRemoved = { id ->
+                                removedIds = removedIds + id
+                                deselectedIds = deselectedIds - id
+                            },
+                            onResult = { id, result ->
+                                removing = false
+                                if (result.isSuccess) {
+                                    addSelected()
+                                } else {
+                                    addInProgress = false
                                     if (id != null) failedIds = failedIds + id
-                                },
-                            )
-                        },
-                    )
+                                }
+                            },
+                        )
+                    }
                 },
                 onCreatePlaylist = { creating = true },
-                onCancel = PlayerState::cancelPlaylistAddition,
+                onCancel = if (removing) PlayerState::cancelPlaylistAddition else null,
                 modifier = Modifier.widthIn(max = 560.dp).heightIn(max = 600.dp).padding(vertical = 16.dp),
                 statusContent = {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        if (addInProgress && PlayerState.playlistAddTotal > 0) {
-                            Text(
-                                stringResource(
-                                    Res.string.playlist_add_progress,
-                                    PlayerState.playlistAddCompleted,
-                                    PlayerState.playlistAddTotal,
-                                ),
-                            )
-                        }
-                        additionStopped?.let {
-                            Text(stringResource(Res.string.playlist_add_stopped, it.completed, it.total - it.completed))
-                            if (it.uncertain) Text(stringResource(Res.string.playlist_add_uncertain))
-                        }
                         addErrorPlaylist?.let {
                             Text(
                                 stringResource(Res.string.could_not_add_to_playlist, it, stringResource(Res.string.error_unknown)),
@@ -266,6 +301,7 @@ fun AddToPlaylistDialog() {
             )
         }
     }
+    prompt.Dialog()
     PopupVisibility(visible = creating) {
         PlaylistNameDialog(
             title = stringResource(Res.string.create_playlist_dialog_title),
@@ -278,15 +314,13 @@ fun AddToPlaylistDialog() {
                 addInProgress = true
 
                 fun save(id: String) {
-                    PlayerState.addToPlaylist(id, songs) { result ->
+                    creating = false
+                    submit(listOf(PlaylistDestination(id, name, id.startsWith("LP")))) {
                         addInProgress = false
-                        result
-                            .onSuccess { onAdded(name) }
-                            .onFailure {
-                                creating = false
-                                additionStopped = it as? PlaylistAdditionStopped
-                                addErrorPlaylist = name
-                            }
+                        name = ""
+                        createdPlaylistId = null
+                        addErrorPlaylist = null
+                        if (deselectedIds.isEmpty()) dismiss()
                     }
                 }
                 val existing = createdPlaylistId
@@ -301,7 +335,6 @@ fun AddToPlaylistDialog() {
                             }.onFailure {
                                 addInProgress = false
                                 creating = false
-                                additionStopped = it as? PlaylistAdditionStopped
                                 addErrorPlaylist = name
                             }
                     }

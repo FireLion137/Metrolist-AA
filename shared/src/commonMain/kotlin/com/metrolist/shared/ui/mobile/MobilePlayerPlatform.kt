@@ -2,10 +2,6 @@ package com.metrolist.shared.ui.mobile
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.metrolist.shared.api.artwork.YouTubeCanvasClip
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.db.MusicDatabase
@@ -31,6 +26,7 @@ import com.metrolist.shared.generated.resources.cast_keep_app_open
 import com.metrolist.shared.generated.resources.listen_together
 import com.metrolist.shared.generated.resources.playback_pitch
 import com.metrolist.shared.generated.resources.playback_speed
+import com.metrolist.shared.generated.resources.remove_from_queue
 import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.tempo_and_pitch
 import com.metrolist.shared.generated.resources.unavailable
@@ -44,7 +40,6 @@ import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.CastDeviceDialog
 import com.metrolist.shared.ui.components.ModalBottomSheet
-import com.metrolist.shared.ui.components.ModalSheetState
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.SleepTimerDialog
@@ -56,15 +51,15 @@ import com.metrolist.shared.ui.equalizer.MetroEqSheet
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.LyricsMenu
 import com.metrolist.shared.ui.menu.MediaDownloadState
-import com.metrolist.shared.ui.menu.MediaMenuSheetContent
+import com.metrolist.shared.ui.menu.MediaMenuSheet
 import com.metrolist.shared.ui.menu.equalizerMenuAction
+import com.metrolist.shared.ui.menu.listenTogetherMenuAction
 import com.metrolist.shared.ui.menu.rememberDeleteUploadAction
 import com.metrolist.shared.ui.menu.songMediaMenuModel
 import com.metrolist.shared.ui.menu.tempoPitchMenuAction
 import com.metrolist.shared.ui.playback.LocalPlaybackController
 import com.metrolist.shared.ui.player.PlayerArtworkCrossfade
 import com.metrolist.shared.ui.player.PlayerPlatform
-import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.viewmodels.LyricsUiState
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -86,7 +81,6 @@ internal class MobilePlayerPlatform(
     @Composable
     override fun lyricsShareAction(viewModel: PlayerViewModel): ((String) -> Unit)? = shareLyrics(viewModel)
 
-    override val supportsPictureInPicture = false
     override val supportsVideoPlayback = true
     override val supportsCasting = supportsCasting || deviceConnect != null
 
@@ -120,20 +114,13 @@ internal class MobilePlayerPlatform(
         lightStatusBars: Boolean?,
     ) = Unit
 
-    override fun enterPictureInPicture(
-        isPlaying: Boolean,
-        hasVideo: Boolean,
-    ) = Unit
-
     @Composable
     override fun MusicVideoSurface(
         modifier: Modifier,
         cornerRadius: Dp,
         fillContainer: Boolean,
         showControls: Boolean,
-        useSurfaceView: Boolean,
         onFullscreenClick: (() -> Unit)?,
-        onPiPClick: (() -> Unit)?,
         showPlaceholder: Boolean,
     ) = MobileMusicVideoSurface(modifier, cornerRadius, fillContainer, showControls, onFullscreenClick)
 
@@ -271,12 +258,15 @@ internal class MobilePlayerPlatform(
                     },
                     onStart = playerSession::startSleepTimer,
                     onStopAfterCurrentSong = playerSession::stopAfterCurrentSong,
+                    onStopAtEndOfPlaylist = playerSession::stopAtEndOfPlaylist,
                     onCancelTimer = playerSession::cancelSleepTimer,
                 )
             }
         }
-        MenuSheet(onDismiss, sheetState = menuSheetState) {
-            MediaMenuSheetContent(
+        MediaMenuSheet(
+            onDismiss = onDismiss,
+            sheetState = menuSheetState,
+            model =
                 songMediaMenuModel(
                     song = song,
                     deleteUploadAction = deleteUploadAction,
@@ -330,8 +320,7 @@ internal class MobilePlayerPlatform(
                                 ).takeIf { Settings.shared.listenTogetherEnabled },
                             ),
                 ),
-            )
-        }
+        )
     }
 
     @Composable
@@ -460,16 +449,8 @@ internal class MobilePlayerPlatform(
     @Composable
     override fun ModalSheet(
         onDismissRequest: () -> Unit,
-        sheetMaxWidth: Dp,
-        dragHandle: @Composable () -> Unit,
         content: @Composable ColumnScope.() -> Unit,
-    ) = ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetMaxWidth = sheetMaxWidth,
-        shape = ComponentShapes.BottomSheetShape,
-        dragHandle = dragHandle,
-        content = content,
-    )
+    ) = ModalBottomSheet(onDismissRequest = onDismissRequest, content = content)
 
     @Composable
     override fun downloadedSongIds(): Set<String> {
@@ -486,7 +467,6 @@ internal class MobilePlayerPlatform(
     @Composable
     override fun QueueMenu(
         song: SongItem,
-        durationText: String?,
         isLiked: Boolean,
         onDismiss: () -> Unit,
         onRemoveFromQueue: (() -> Unit)?,
@@ -511,8 +491,10 @@ internal class MobilePlayerPlatform(
             MobileSongDetailsSheet(state = playbackState, song = song, database = database, onDismiss = onDismiss)
             return
         }
-        MenuSheet(onDismiss, sheetState = menuSheetState) {
-            MediaMenuSheetContent(
+        MediaMenuSheet(
+            onDismiss = onDismiss,
+            sheetState = menuSheetState,
+            model =
                 songMediaMenuModel(
                     song = song,
                     deleteUploadAction = rememberDeleteUploadAction(song, database, onDismiss),
@@ -534,15 +516,16 @@ internal class MobilePlayerPlatform(
                         scope.launch { if (menuSheetState.hide()) showDetails = true }
                     },
                     onRemove = onRemoveFromQueue,
+                    removeLabel = stringResource(Res.string.remove_from_queue),
                     onGoToArtist = onGoToArtist,
                     onGoToAlbum = onGoToAlbum,
                     onAddToPlaylist = {
                         onDismiss()
                         onAddToPlaylist(listOf(song))
                     },
+                    additionalActions = listOfNotNull(listenTogetherMenuAction(onDismiss, onNavigateToListenTogether)),
                 ),
-            )
-        }
+        )
     }
 
     private fun downloadState(isDownloaded: Boolean) =
@@ -552,16 +535,4 @@ internal class MobilePlayerPlatform(
         title: String,
         songs: List<SongItem>,
     ) = listenTogether.prepareQueueImport(title, songs)
-
-    @Composable
-    private fun MenuSheet(
-        onDismiss: () -> Unit,
-        sheetState: ModalSheetState = rememberModalSheetState(),
-        content: @Composable ColumnScope.() -> Unit,
-    ) = ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, shape = ComponentShapes.BottomSheetShape) {
-        Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
-            content = content,
-        )
-    }
 }

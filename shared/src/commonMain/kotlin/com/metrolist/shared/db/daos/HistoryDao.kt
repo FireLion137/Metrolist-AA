@@ -14,10 +14,12 @@ import com.metrolist.shared.db.HistoryCatalogNames
 import com.metrolist.shared.db.HistoryOrderRow
 import com.metrolist.shared.db.HistoryPlay
 import com.metrolist.shared.db.HistorySnapshotCredit
+import com.metrolist.shared.db.HistorySnapshotNames
 import com.metrolist.shared.db.HistorySongCount
 import com.metrolist.shared.db.HistoryStatGroup
 import com.metrolist.shared.db.HistorySyncRow
 import com.metrolist.shared.db.HistoryTotals
+import com.metrolist.shared.db.LastPlay
 import com.metrolist.shared.db.entities.Event
 import com.metrolist.shared.db.entities.EventWithSong
 import com.metrolist.shared.db.entities.HistoryProvenance
@@ -33,6 +35,9 @@ interface HistoryDao {
     @Query("SELECT encodedValue FROM history_stat_exclusion WHERE kind = 'prepared' AND value = 'scope'")
     suspend fun historyExclusionScope(): String?
 
+    @Query("SELECT DISTINCT songId FROM event WHERE songId IN (:ids)")
+    suspend fun playedSongIds(ids: List<String>): List<String>
+
     @Query("DELETE FROM history_stat_exclusion")
     suspend fun clearHistoryStatExclusions()
 
@@ -41,6 +46,9 @@ interface HistoryDao {
 
     @RawQuery
     suspend fun historySyncRows(query: RoomRawQuery): List<HistorySyncRow>
+
+    @RawQuery
+    suspend fun lastPlays(query: RoomRawQuery): List<LastPlay>
 
     @RawQuery
     suspend fun historySongCounts(query: RoomRawQuery): List<HistorySongCount>
@@ -71,6 +79,17 @@ interface HistoryDao {
         sinceMs: Long,
         untilMs: Long,
     ): List<HistorySnapshotCredit>
+
+    @Query(
+        """
+        SELECT DISTINCT h.title, h.artists, h.artistNamesJson
+        FROM history_stat_exclusion b
+        JOIN event e ON e.songId = b.value
+        JOIN history_snapshot h ON h.eventId = e.id
+        WHERE b.kind = 'song'
+        """,
+    )
+    suspend fun excludedHistorySnapshotNames(): List<HistorySnapshotNames>
 
     @Query(
         "SELECT m.songId, a.id, a.name, a.thumbnailUrl FROM song_artist_map m JOIN artist a ON a.id = m.artistId WHERE m.artistId IN (:ids) AND EXISTS (SELECT 1 FROM event e WHERE e.songId = m.songId AND e.timestamp BETWEEN :sinceMs AND :untilMs)",

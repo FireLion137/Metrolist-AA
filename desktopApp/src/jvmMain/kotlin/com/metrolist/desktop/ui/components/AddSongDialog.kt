@@ -18,7 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.Button
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -38,6 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.db.MusicDatabase
@@ -54,12 +61,13 @@ import com.metrolist.shared.generated.resources.song_already_in_playlist
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.ui.components.AddSongSources
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.PopupContent
+import com.metrolist.shared.ui.components.isHiddenByAiLabel
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.theme.MdSpacing
@@ -91,59 +99,62 @@ fun AddSongDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(MdSpacing.sm)) {
                 val searchContent: @Composable () -> Unit = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text(stringResource(Res.string.search_songs)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MetrolistIcons.Default.Search,
-                                    contentDescription = null,
-                                )
-                            },
-                            trailingIcon = {
-                                if (query.isNotEmpty()) {
-                                    IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
-                                        Icon(
-                                            imageVector = MetrolistIcons.Default.Clear,
-                                            contentDescription = stringResource(Res.string.clear_search),
-                                        )
-                                    }
+                    val submitSearch = {
+                        val submittedQuery = query
+                        if (submittedQuery.isNotBlank()) {
+                            searchJob?.cancel()
+                            searchJob =
+                                scope.launch {
+                                    isSearching = true
+                                    val found =
+                                        GlobalYouTubeRepository.instance
+                                            .searchFiltered(
+                                                submittedQuery,
+                                                SearchFilter.SONG,
+                                                recordSearchHistory = !Settings.shared.pauseSearchHistory,
+                                            ).items
+                                            .filterIsInstance<SongItem>()
+                                    ensureActive()
+                                    results = found
+                                    isSearching = false
                                 }
-                            },
-                            singleLine = true,
-                        )
-                        Button(
-                            onClick = {
-                                if (query.isBlank()) return@Button
-                                val submittedQuery = query
-                                searchJob?.cancel()
-                                searchJob =
-                                    scope.launch {
-                                        isSearching = true
-                                        val found =
-                                            GlobalYouTubeRepository.instance
-                                                .searchFiltered(
-                                                    submittedQuery,
-                                                    SearchFilter.SONG,
-                                                    recordSearchHistory = !Settings.shared.pauseSearchHistory,
-                                                ).items
-                                                .filterIsInstance<SongItem>()
-                                        ensureActive()
-                                        results = found
-                                        isSearching = false
-                                    }
-                            },
-                            shapes = ButtonDefaults.shapes(),
-                        ) {
-                            Text(stringResource(Res.string.search))
                         }
                     }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { event ->
+                                    if (event.key == Key.Enter && event.type == KeyEventType.KeyDown) {
+                                        submitSearch()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                        placeholder = { Text(stringResource(Res.string.search_songs)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = MetrolistIcons.Default.Search,
+                                contentDescription = null,
+                            )
+                        },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }, shapes = IconButtonDefaults.shapes()) {
+                                    Icon(
+                                        imageVector = MetrolistIcons.Default.Clear,
+                                        contentDescription = stringResource(Res.string.clear_search),
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
+                    )
                     if (isSearching) {
                         Box(
                             modifier =
@@ -217,6 +228,7 @@ private fun AddSongResultRow(
     isDuplicate: Boolean,
     onClick: () -> Unit,
 ) {
+    if (song.isHiddenByAiLabel()) return
     Surface(
         onClick = onClick,
         color =
@@ -249,7 +261,7 @@ private fun AddSongResultRow(
                 )
                 if (song.artists.isNotEmpty()) {
                     Text(
-                        song.artists.joinToString(", ") { it.displayName },
+                        song.artists.displayNames(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium,

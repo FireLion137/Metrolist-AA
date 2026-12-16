@@ -23,6 +23,10 @@ class AndroidPlaybackController(
     override val playbackVolume = connection.volume
     override val playbackCommandGeneration: Long get() = connection.playbackCommandGeneration
     override val playbackCommands = connection.playbackCommands
+    override val explicitPlaybackGeneration: Long get() = connection.explicitPlaybackGeneration
+
+    override fun reserveExplicitPlaybackGeneration(): Long = connection.reserveExplicitPlaybackGeneration()
+
     override val wrappedSoundtrackAllowed =
         combine(
             connection.castState,
@@ -126,6 +130,10 @@ class AndroidPlaybackController(
 
     override fun stopSleepTimerAfterCurrentSong(fadeOut: Boolean) {
         connection.stopAfterCurrentSong(fadeOut)
+    }
+
+    override fun stopSleepTimerAtEndOfPlaylist(fadeOut: Boolean) {
+        connection.stopAtEndOfPlaylist(fadeOut)
     }
 
     override fun cancelSleepTimer() {

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -78,6 +80,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -150,9 +153,11 @@ fun SpeedDialGrid(
     currentSongId: State<String?>,
     isPlaying: State<Boolean>,
     isItemEnabled: (YTItem) -> Boolean = { true },
+    availableWidth: Dp? = null,
 ) {
     val haptics = rememberMetrolistHaptics()
-    val enabledItems = items.filter(isItemEnabled)
+    val enabledItems = remember(items, isItemEnabled) { items.filter(isItemEnabled) }
+    val pinnedIdSet = remember(pinnedIds) { pinnedIds.toHashSet() }
     val showSurprise =
         showSurprise && enabledItems.isNotEmpty() && shouldShowSpeedDialSurprise(items.size, surprisePinned)
     val contentCount = items.size + if (showSurprise) 1 else 0
@@ -245,7 +250,7 @@ fun SpeedDialGrid(
             val playback by rememberItemPlayback(item.id, currentSongId, isPlaying)
             SpeedDialGridItem(
                 item = item,
-                isPinned = item.id in pinnedIds,
+                isPinned = item.id in pinnedIdSet,
                 modifier = itemModifier,
                 onClick = {
                     pendingRoll = null
@@ -264,44 +269,79 @@ fun SpeedDialGrid(
 
     if (isLandscape) {
         val rows = 3
-        val surpriseIndex = if (surpriseAtEndOfFirstPage) items.size.coerceAtMost(8) else 0
         val landscapeItemSize = landscapeMaxItemSize * (gridItemSize.thumbnailHeight / GridThumbnailHeight)
         val flingBehavior = if (isDesktop) ScrollableDefaults.flingBehavior() else rememberSnapFlingBehavior(gridState, SnapPosition.Start)
         val gridHeight = landscapeItemSize * rows + itemGap * (rows - 1)
 
-        LazyHorizontalGrid(
-            rows = GridCells.Fixed(rows),
-            state = gridState,
-            flingBehavior = flingBehavior,
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .height(gridHeight)
-                    .clipToBounds()
-                    .focusGroup()
-                    .carouselScroll(gridState, flingBehavior),
-            contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(itemGap),
-            verticalArrangement = Arrangement.spacedBy(itemGap),
-        ) {
-            items(
-                count = contentCount,
-                key = { index -> contentKey(index, surpriseIndex) },
-                contentType = { index -> if (showSurprise && index == surpriseIndex) "surprise" else "artwork" },
-            ) { index ->
-                Cell(index, surpriseIndex, Modifier.size(landscapeItemSize))
+        @Composable
+        fun LandscapeGrid(width: Dp) {
+            val pageColumns = floor((width + itemGap) / (landscapeItemSize + itemGap)).toInt().coerceAtLeast(1)
+            val pageSize = pageColumns * rows
+            val surpriseIndex = if (surpriseAtEndOfFirstPage) items.size.coerceAtMost(pageSize - 1) else 0
+            val slots = remember(contentCount, pageColumns) { SpeedDialRowMajorSlots(contentCount, rows, pageColumns) }
+
+            LazyHorizontalGrid(
+                rows = GridCells.Fixed(rows),
+                state = gridState,
+                flingBehavior = flingBehavior,
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .height(gridHeight)
+                        .clipToBounds()
+                        .focusGroup()
+                        .carouselScroll(gridState, flingBehavior),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(itemGap),
+                verticalArrangement = Arrangement.spacedBy(itemGap),
+            ) {
+                items(
+                    count = slots.count,
+                    key = { slot -> slots.contentIndex(slot)?.let { contentKey(it, surpriseIndex) } ?: "speed_dial_empty_$slot" },
+                    contentType = { slot ->
+                        val index = slots.contentIndex(slot)
+                        when {
+                            index == null -> "empty"
+                            showSurprise && index == surpriseIndex -> "surprise"
+                            else -> "artwork"
+                        }
+                    },
+                ) { slot ->
+                    val index = slots.contentIndex(slot)
+                    if (index != null) {
+                        Cell(index, surpriseIndex, Modifier.size(landscapeItemSize))
+                    } else {
+                        Spacer(Modifier.size(landscapeItemSize))
+                    }
+                }
+            }
+        }
+
+        if (availableWidth != null) {
+            LandscapeGrid(availableWidth)
+        } else {
+            BoxWithConstraints {
+                val layoutDirection = LocalLayoutDirection.current
+                LandscapeGrid(
+                    maxWidth - contentPadding.calculateStartPadding(layoutDirection) -
+                        contentPadding.calculateEndPadding(layoutDirection),
+                )
             }
         }
     } else {
-        BoxWithConstraints(modifier) {
-            val layout = speedDialLayout(maxWidth, gridItemSize)
+        @Composable
+        fun PortraitPager(
+            width: Dp,
+            pagerModifier: Modifier,
+        ) {
+            val layout = speedDialLayout(width, gridItemSize)
             val itemsPerPage = layout.itemsPerPage
             val surpriseIndex = if (surpriseAtEndOfFirstPage) items.size.coerceAtMost(itemsPerPage - 1) else 0
-            val tileSize = (maxWidth - itemGap * (layout.columns - 1)) / layout.columns
+            val tileSize = (width - itemGap * (layout.columns - 1)) / layout.columns
             val pageHeight = tileSize * layout.rows + itemGap * (layout.rows - 1)
             val pagerState = rememberPagerState(pageCount = { (contentCount + itemsPerPage - 1) / itemsPerPage })
             val flingBehavior = PagerDefaults.flingBehavior(pagerState)
-            Column {
+            Column(pagerModifier) {
                 HorizontalPager(
                     state = pagerState,
                     key = { page -> contentKey(page * itemsPerPage, surpriseIndex) },
@@ -325,7 +365,7 @@ fun SpeedDialGrid(
                                 horizontalArrangement = Arrangement.spacedBy(itemGap),
                             ) {
                                 for (col in 0 until layout.columns) {
-                                    val contentIndex = page * itemsPerPage + col * layout.rows + row
+                                    val contentIndex = page * itemsPerPage + row * layout.columns + col
                                     if (contentIndex < contentCount) {
                                         key(contentKey(contentIndex, surpriseIndex)) {
                                             Cell(contentIndex, surpriseIndex, Modifier.weight(1f).fillMaxHeight())
@@ -345,6 +385,38 @@ fun SpeedDialGrid(
                 }
             }
         }
+
+        if (availableWidth != null) {
+            PortraitPager(availableWidth, modifier)
+        } else {
+            BoxWithConstraints(modifier) {
+                PortraitPager(maxWidth, Modifier)
+            }
+        }
+    }
+}
+
+/**
+ * Lays Speed Dial out row by row in pages [pageColumns] wide, on top of a lazy horizontal grid that places its
+ * slots column by column. The last page shrinks to the columns it needs, and slots past the content stay empty.
+ */
+private class SpeedDialRowMajorSlots(
+    private val contentCount: Int,
+    private val rows: Int,
+    private val pageColumns: Int,
+) {
+    private val pageSize = rows * pageColumns
+    private val fullPages = contentCount / pageSize
+    private val lastPageColumns = (contentCount % pageSize + rows - 1) / rows
+
+    val count = (fullPages * pageColumns + lastPageColumns) * rows
+
+    fun contentIndex(slot: Int): Int? {
+        val column = slot / rows
+        val page = column / pageColumns
+        val columns = if (page < fullPages) pageColumns else lastPageColumns
+        val index = page * pageSize + slot % rows * columns + column % pageColumns
+        return index.takeIf { it < contentCount }
     }
 }
 
@@ -392,6 +464,7 @@ fun SpeedDialGridItem(
     enabled: Boolean = true,
     rollHighlight: Float = 0f,
 ) {
+    if (item.isHiddenByAiLabel()) return
     val displayItem = if (item is PlaylistItem) localizedBuiltinPlaylist(item) else item
     val multilineSongTitle = item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles
     var captionHeightPx by remember { mutableIntStateOf(0) }
@@ -476,7 +549,7 @@ fun SpeedDialGridItem(
                 Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .onSizeChanged { captionHeightPx = it.height }
+                    .then(if (multilineSongTitle) Modifier.onSizeChanged { captionHeightPx = it.height } else Modifier)
                     .padding(7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -520,6 +593,7 @@ fun SpeedDialGridItem(
 }
 
 private val DiceCornerRadius = 12.dp
+private val DiceRestingShape = RoundedCornerShape(DiceCornerRadius)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -534,19 +608,24 @@ private fun Dice(
     onRoll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val morphing = rollFrame.morph > 0f
     var diceWidthPx by remember { mutableIntStateOf(0) }
-    val cornerPx = with(LocalDensity.current) { DiceCornerRadius.toPx() }
-    val morph =
-        remember(diceWidthPx, cornerPx) {
-            // The rectangle spans 2 units before normalizing, so the rounding is the corner's share of half the width.
-            val rounding = if (diceWidthPx > 0) (cornerPx * 2f / diceWidthPx).coerceAtMost(1f) else 0f
-            Morph(RoundedPolygon.rectangle(rounding = CornerRounding(rounding)).normalized(), MaterialShapes.Cookie4Sided)
-        }
     val shape =
-        remember(morph, rollFrame.morph) {
-            GenericShape { size, _ ->
-                addPath(morph.toPath(rollFrame.morph))
-                transform(Matrix().apply { scale(size.width, size.height) })
+        if (!morphing) {
+            DiceRestingShape
+        } else {
+            val cornerPx = with(LocalDensity.current) { DiceCornerRadius.toPx() }
+            val morph =
+                remember(diceWidthPx, cornerPx) {
+                    // The rectangle spans 2 units before normalizing, so the rounding is the corner's share of half the width.
+                    val rounding = if (diceWidthPx > 0) (cornerPx * 2f / diceWidthPx).coerceAtMost(1f) else 0f
+                    Morph(RoundedPolygon.rectangle(rounding = CornerRounding(rounding)).normalized(), MaterialShapes.Cookie4Sided)
+                }
+            remember(morph, rollFrame.morph) {
+                GenericShape { size, _ ->
+                    addPath(morph.toPath(rollFrame.morph))
+                    transform(Matrix().apply { scale(size.width, size.height) })
+                }
             }
         }
     val surpriseLabel = stringResource(Res.string.speed_dial_surprise_action)
@@ -555,7 +634,7 @@ private fun Dice(
     Box(
         modifier =
             modifier
-                .onSizeChanged { diceWidthPx = it.width }
+                .then(if (morphing) Modifier.onSizeChanged { diceWidthPx = it.width } else Modifier)
                 .navigationPopupSource(shape)
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.secondaryContainer)

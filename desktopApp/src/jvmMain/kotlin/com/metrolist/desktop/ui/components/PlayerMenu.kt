@@ -88,12 +88,14 @@ import com.metrolist.shared.generated.resources.sleep_label
 import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.stop_music_after_set_time
 import com.metrolist.shared.generated.resources.stopping_after_current_song
+import com.metrolist.shared.generated.resources.stopping_at_end_of_playlist
 import com.metrolist.shared.generated.resources.tempo_and_pitch
 import com.metrolist.shared.generated.resources.view_song_info
 import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.ExpressiveSwitch
@@ -574,7 +576,7 @@ fun PlayerMenuPanel(
         preferSidePlacement = true,
         tonalElevation = 6.dp,
         title = currentTrack?.title ?: stringResource(Res.string.no_track_playing),
-        subtitle = currentTrack?.artists?.joinToString(", ") { it.displayName },
+        subtitle = currentTrack?.artists?.displayNames(),
         subtitleLinks =
             artistLinksText(currentTrack?.artists.orEmpty()) {
                 ArtistState.fetchArtistData(it)
@@ -649,6 +651,10 @@ fun PlayerMenuPanel(
                         PlayerMenuAction(
                             MetrolistIcons.Outlined.Bedtime,
                             when {
+                                PlayerState.sleepTimerStopAtEndOfPlaylist -> {
+                                    stringResource(Res.string.stopping_at_end_of_playlist)
+                                }
+
                                 PlayerState.sleepTimerStopAfterCurrentSong -> {
                                     stringResource(Res.string.stopping_after_current_song)
                                 }

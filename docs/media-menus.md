@@ -6,7 +6,7 @@ Shared definitions live in `shared/src/commonMain/kotlin/com/metrolist/shared/ui
 
 `MediaMenuPlaybackActions.kt` shares collection playback and queue insertion for desktop and the mobile host. Keep loaders and error presentation in host adapters. Preserve duplicate occurrences, cancellation and the existing queue when loading fails.
 
-Android queue ordering uses `QueueMediaMenuModel.kt` and `QueueMenuSheetContent.kt`. iOS uses shared mobile song menus; desktop queue hosts supply occurrence-specific callbacks. The Swift host mounts `MobileApp`, whose item and player menus live in common code; it defines no separate media menus. TV queue controls also live in common code with their remote-control interaction model. Lyrics editors, artwork-card overflow entry points and account menus are separate from these models.
+Android and iOS queues open the standard song menu with a Remove from queue action and room navigation; desktop queue hosts supply occurrence-specific callbacks. The Swift host mounts `MobileApp`, whose item and player menus live in common code; it defines no separate media menus. TV queue controls also live in common code with their remote-control interaction model. Lyrics editors, artwork-card overflow entry points and account menus are separate from these models.
 
 Android and iOS use the shared lyrics menu. Android supplies web search, a new AI translation action and copy feedback, and keeps its adaptive TV sheet host. Menu rows share haptics, TV focus and popup anchoring.
 
@@ -34,7 +34,7 @@ Built-in collections use the Speed Dial pin action and playlist rows: Liked song
 | Android player | Owns volume, video resolution, system equalizer, notification permission, downloads and Toast integration. Its primary row includes radio and its navigation group includes song details. Sleep timer uses the shared playback session and is available to non-guests in the audio/settings group. |
 | Desktop player | Owns window queue, lyrics and fullscreen controls, Shift-sharing, sleep-timer cancellation and desktop download integration. Its primary row has radio, playlist and share actions. Radio uses the playback controller, which forwards Device Connect commands and protects guest playback; unavailable songs disable it. Edit uses the song-row metadata editor, including its busy and failure states. Details are in the audio/settings group. |
 | iOS player | Uses the shared mobile song model, including the like header and radio action. View artist, View album and Song details precede downloads, dislike and block actions, matching Android. Equalizer, tempo and pitch and room navigation follow. Sleep timer is in the menu and queue, using the same playback session. Portrait Standard and Vintage hide its main-player button when Player actions at the bottom is on; other layouts retain their timer controls. The tempo and pitch action uses Playback speed when varispeed is enabled. |
-| Queue menus | Android uses queue-first ordering, a duration header, a download-only action and room navigation. iOS uses song-menu ordering and download removal. Desktop uses occurrence removal callbacks supplied by the queue host. |
+| Queue menus | Android and iOS use the song menu, including its download removal, with Remove from queue and room navigation. Desktop uses occurrence removal callbacks supplied by the queue host. |
 | Collection loading | Android's Media3 launchers also manage queue titles and album/playlist loading. Desktop resolves auto collections and stored membership; mobile uses its database and remote loaders. These stay host adapters. |
 | Episode and library-only menus | Desktop has saved-episode and compact library management actions with no matching mobile menu. Their model composition stays in the desktop host. |
 | Native actions | Download permissions, storage deletion/confirmation, native sharing, clipboard modifiers, file export and system equalizer launch are platform callbacks. |
@@ -67,7 +67,7 @@ Saving a cover change on an editable YouTube Music playlist asks whether to appl
 
 Collection margins are 16 dp in single-column layouts and 24 dp at the outer edges of the wide layout. Background loading stays top-centered without shifting the header or tracks.
 
-The Add to playlist chooser defaults to Library order, following the Playlists filter's sort and direction, including manual order and play time. Manual follows the saved library positions without reversing them. A saved picker sort overrides the default until the user chooses Library order.
+The Add to playlist chooser searches playlist titles. It lists selectable playlists before read-only playlists. Within each group, playlists that contain all selected songs come first. Ties follow the picker sort. Library order, the default, follows the Playlists filter's sort and direction, including play time. Manual order never reverses saved positions. A saved picker sort overrides the default until the user chooses Library order.
 
 While signed out, the chooser also lists saved YouTube playlists after the selectable ones, greyed out and never selectable, so it can show which of them already contain the song. Their membership loads separately and never delays the dialog; a failed lookup shows no highlight.
 
@@ -83,15 +83,9 @@ Queue keeps its rounded header container, shape and dimensions. During selection
 
 Desktop song details use the shared draggable scrollbar when the content exceeds the available height. Text selection and mouse-drag scrolling remain available.
 
-## Verification
+## Lyric sharing
 
 
 Run affected [platform checks](checks.md#platform-checks). Compile and exercise iOS on macOS. Check each changed host with available and unavailable items, guests, local audio and duplicate queue entries. Compare song, album, artist, playlist, queue and player menus with and without a playing track, including missing album/artist IDs, like/dislike, download progress, alternate sharing and playlist picker dismissal. Test touch, mouse, TV focus, keyboard and screen-reader actions, dismissal, failed loading and native callbacks on the target platform.
-
-Explicit-song headers must keep the badge visible after short, long and missing artist names, linked artists, large text and RTL. Desktop player overflow must show grouped rows and active checkmarks for connected devices, Cast, video, mini-player and fullscreen, including narrow windows.
-
-For desktop placement, check right-click and button menus after scrolling, with the sidebar visible, at different display scales and near window edges. Right-click menus start at the cursor and stay inside the window; button menus leave the trigger visible. Check motion, scrolling, outside-click and Escape dismissal, keyboard activation, RTL and reduced motion.
-
-For collection headers and selection, check Liked Music, an empty playlist, a remote playlist, an editable playlist, an album, Downloads, Cache, History and Queue at phone, medium and two-pane widths, with long translations, large fonts, RTL and animations disabled.
 
 Lyric sharing offers a 9:16 story image styled with the active theme colors and a 1:1 square image that keeps its saved background mode and colors. Both include artwork and track metadata; the story footer adds a YouTube Music link only for remote tracks. The dialog also offers plain-text sharing. Verify both formats, mobile share sheets, local songs and five selected lines.

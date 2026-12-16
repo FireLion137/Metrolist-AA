@@ -52,7 +52,6 @@ import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.filterForPlaylistSearch
-import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.components.AlbumHeader
@@ -168,16 +167,47 @@ fun AlbumContent(
         }
     }
     NavigationBackHandler(enabled = isSearchOpen, onBack = toggleSearch)
-    val listeningTimes = SongMetadataState.listeningTimes(sort == PlaylistSongSort.LISTENING_TIME)
-    val sortedSongs =
-        remember(songs, sortAvailable, sort, sortDirection, listeningTimes) {
-            if (sortAvailable) songs.sortedForPlaylist(sort, sortDirection, listeningTimes = listeningTimes) else songs
+    val playbackValues = SongMetadataState.playbackValues(sort.takeIf { sortAvailable })
+    val resolvedSongs =
+        remember(songs, sortAvailable, sort, sortDirection, playbackValues) {
+            when {
+                playbackValues == null -> null
+                sortAvailable -> songs.sortedForPlaylist(sort, sortDirection, playbackValues = playbackValues)
+                else -> songs
+            }
         }
+    val order =
+        rememberSongOrder(album.id, songs, resolvedSongs, sort.takeIf { sortAvailable }, sortDirection, effectiveQuery, selectionActive)
+    val sortedSongs = order.songs ?: songs
     val songMetadataRevision by SongMetadataState.revision.collectAsState()
+    val originalIndices =
+        remember(songs) {
+            buildMap(songs.size) {
+                songs.forEachIndexed { index, song ->
+                    if (song.id !in this) put(song.id, index)
+                }
+            }
+        }
+
+    fun trackIndex(
+        song: SongItem,
+        fallback: Int,
+    ): Int = song.trackNumber?.takeIf { it > 0 }?.minus(1) ?: originalIndices[song.id] ?: fallback
+
     val displayedSongs =
         remember(sortedSongs, effectiveQuery, songMetadataRevision) {
             sortedSongs.filterForPlaylistSearch(effectiveQuery)
         }
+
+    fun clickTrack(index: Int) = order.clickTrack(displayedSongs, index, selectionActive, onTrackClick)
+
+    fun playDisplayed(play: (List<SongItem>) -> Unit) {
+        order.whenReady { queue ->
+            val matches = if (queue === sortedSongs) displayedSongs else queue.filterForPlaylistSearch(effectiveQuery)
+            if (matches.isNotEmpty()) play(matches)
+        }
+    }
+
     val orderText =
         playlistOrderControlsText().let { base ->
             base.copy(
@@ -251,8 +281,8 @@ fun AlbumContent(
                     if (showPlayback || onFavorite != null) {
                         {
                             PlaylistHeaderActions(
-                                onPlayAll = { onPlayAll(displayedSongs) },
-                                onShuffle = { onShuffle(displayedSongs) },
+                                onPlayAll = { playDisplayed(onPlayAll) },
+                                onShuffle = { playDisplayed(onShuffle) },
                                 playLabel = text.play,
                                 shuffleLabel = text.shuffle,
                                 buttonHeight = if (isWide) 48.dp else 40.dp,
@@ -373,17 +403,11 @@ fun AlbumContent(
                                                         ) {
                                                             SongListItem(
                                                                 song = song,
-                                                                index = index,
+                                                                index = trackIndex(song, index),
                                                                 isCurrent = playback.isCurrent,
                                                                 isPlaying = playback.isPlaying,
                                                                 isDownloaded = song.id in downloadedSongIds,
-                                                                onClick = {
-                                                                    onTrackClick(
-                                                                        song,
-                                                                        sortedSongs,
-                                                                        sortedSongs.indexOfPlaylistOccurrence(song),
-                                                                    )
-                                                                },
+                                                                onClick = { clickTrack(index) },
                                                                 onShowMenu = { onTrackMenuClick(song) },
                                                                 onArtistClick = onArtistClick,
                                                                 onLongClick = onTrackLongClick?.let { { it(song, displayedSongs) } },
@@ -547,11 +571,11 @@ fun AlbumContent(
                                         ) {
                                             SongListItem(
                                                 song = song,
-                                                index = index,
+                                                index = trackIndex(song, index),
                                                 isCurrent = playback.isCurrent,
                                                 isPlaying = playback.isPlaying,
                                                 isDownloaded = song.id in downloadedSongIds,
-                                                onClick = { onTrackClick(song, sortedSongs, sortedSongs.indexOfPlaylistOccurrence(song)) },
+                                                onClick = { clickTrack(index) },
                                                 onShowMenu = { onTrackMenuClick(song) },
                                                 onArtistClick = onArtistClick,
                                                 onLongClick = onTrackLongClick?.let { { it(song, displayedSongs) } },
