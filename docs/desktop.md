@@ -26,7 +26,9 @@ Linux launchers default `WEBKIT_DISABLE_DMABUF_RENDERER` and `WEBKIT_DISABLE_COM
 
 ## PO tokens
 
-The hidden PO-token WebView is created on first use and reused until shutdown. Idle release navigates it to `about:blank`; the next request loads a fresh attestation document. This bounds native views and contexts because Wry 0.54.2 can retain them after disposal. One idle WebKit process can remain resident. Login and Last.fm views keep their own lifecycles.
+The hidden PO-token WebView is created on first use and reused until shutdown. Idle release navigates it to `about:blank`; the next request loads a fresh attestation document. This bounds native views and contexts because Wry 0.54.2 can retain them after disposal. One idle WebKit process can remain resident. Login and Last.fm views keep their own lifecycles. The runtime loads pages and runs scripts through the native view, not through Compose state, because a window hidden to the tray renders no frames and never recomposes. A request that times out fails on its own and does not disable the WebView.
+
+On Windows, the event dispatch thread creates both the hidden WebView2 parent window and its browser. The parent has no owner. Attaching the browser to the main AWT frame can deadlock the toolkit and event dispatch threads when an input method such as Weasel positions its candidate window.
 
 After three page-bound minter failures in a row on one network, the provider stops advertising webpage attestation and serves tokens from the bundled sidecar until the next network change, so clients that accept sidecar tokens keep playing. SABR requests use only providers their client accepts, even if the provider changes while a request waits. When the sidecar cannot start, the WebView minter is used again.
 
@@ -75,6 +77,14 @@ X11 detection leaves automatic AWT scaling intact so saved window sizes, minimum
 ## Implementation notes
 
 Foundation recognizes fractional wheel rotation as precise input on Linux and macOS, but on Windows it classifies all AWT wheel events as non-precise so free-spinning and high-resolution wheels animate. Do not override this on Windows: those wheels report fractional rotation, and treating them as precise applies each delta without animation, which makes scrolling jump. See `DesktopScrollable.desktop.kt` in the Foundation sources.
+
+Foundation's Windows config scrolls one twentieth of the container height per wheel line, so a maximized window moves hundreds of pixels per notch. `DesktopScrollConfig.kt` replaces only that distance on Windows with Chromium's line height (100 dp per three lines), multiplied by the system's lines-per-notch setting. Touchpad pan gestures and page scrolling keep Foundation's handling.
+
+On Windows, `verticalMouseDragScroll` and `carouselScroll` use `smoothWheelScroll` for line-based wheel input. Each notch moves the event's `scrollAmount` lines. Vertical containers with `reverseScrolling = true`, carousels, pagers, page scrolling and touchpad pans keep Foundation's wheel handling. Desktop provides `LocalSmoothWheelStep` only on Windows.
+
+The first notch uses Chromium's `cubic-bezier(0.42, 0, 0.58, 1)` curve from `cc/animation/scroll_offset_animation_curve.cc`. The duration falls linearly from 200 ms at 120 dp or less to 100 ms at 480 dp or more. A new target in the same direction adjusts the curve to preserve velocity and can shorten the animation below 100 ms. A reversal starts from rest. There is no fling when the wheel stops.
+
+The innermost `smoothWheelScroll` container that can scroll claims a wheel event in the Initial pass without consuming it, and `DesktopScrollConfig` reports no distance for claimed events so Foundation does not scroll too. The container scrolls in the Main pass only if no child consumed the event first, so controls such as the volume button keep their wheel handling. Animated deltas go through nested scrolling with `NestedScrollSource.UserInput`, so connections such as the lyrics view's manual-scroll detection see them. A scrollable nested on the same axis inside a `smoothWheelScroll` container gets Windows wheel input only if it also uses `verticalScrollWithDrag`, `DragScrollableColumn`, `DragScrollableGrid` or `carouselScroll`; otherwise the outer container claims the event. Rows that wheel through `smoothWheelScroll` do not run the snap settle afterwards.
 
 Compose 1.13.0-rc01's `CarouselState` inherits scroll flags that always return true. The controls read its internal pager's measured limits so arrows follow scrolling, window resizing and content changes. Check this accessor when upgrading Compose.
 

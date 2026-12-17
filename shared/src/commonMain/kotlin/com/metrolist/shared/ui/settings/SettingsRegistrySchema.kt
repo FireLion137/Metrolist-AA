@@ -62,6 +62,7 @@ enum class SettingsPageId {
     DISCORD,
     SCROBBLING,
     DEVICE_CONNECT,
+    REMOTE_API,
     LISTEN_TOGETHER,
     EQUALIZER,
 }
@@ -72,6 +73,7 @@ enum class SettingsChangeEffect {
     SENTRY,
     AUTO_DOWNLOAD_ON_LIKE,
     AUTO_DOWNLOAD_SAVED_COLLECTIONS,
+    AUTO_DOWNLOAD_PLAYLIST_ADDITIONS,
     RESTART,
     PLAYBACK_SPEED,
     PLAYBACK_PITCH,
@@ -117,6 +119,7 @@ data class SharedSettingsHost(
     val onSettingChanged: (SettingsChangeEffect, Boolean?) -> Unit = { _, _ -> },
     val onFloatSettingChanged: (SettingsChangeEffect, Float) -> Unit = { _, _ -> },
     val hostChoices: Map<SettingsHostChoice, List<SettingsChoice>> = emptyMap(),
+    val hostChoiceLabels: Map<SettingsHostChoice, String> = emptyMap(),
     val onHostChoiceSelected: (SettingsHostChoice, String) -> Unit = { _, _ -> },
     val onAppIconClick: (() -> Unit)? = null,
     val onSeedColorSelected: (Long) -> Unit = {},

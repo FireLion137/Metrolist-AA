@@ -128,6 +128,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -423,6 +424,8 @@ class ExoPlaybackPlayer(
     private var outputRecoveryState = AudioOutputRecoveryState()
     private val a2dpMonitor = BluetoothA2dpMonitor(this.context) { maybeRecoverAudioOutput(a2dpStateChanged = true) }
 
+    private fun shouldHandleAudioFocus() = !Settings.shared.playAlongsideOtherApps && appMayTakeAudioFocus(context)
+
     private fun createPlayer(
         bufferForPlaybackMs: Int = 750,
         bufferForPlaybackAfterRebufferMs: Int = 2_000,
@@ -462,7 +465,7 @@ class ExoPlaybackPlayer(
                 },
             )
         silence.renderersFactory.setEnableAudioOutputPlaybackParameters(Settings.shared.audioTrackPlaybackParams)
-        val handleAudioFocus = role.handlesAudioFocus && appMayTakeAudioFocus(context)
+        val handleAudioFocus = role.handlesAudioFocus && shouldHandleAudioFocus()
         return ExoPlayer
             .Builder(context)
             .setRenderersFactory(silence.renderersFactory)
@@ -1134,6 +1137,11 @@ class ExoPlaybackPlayer(
         }
         attachPlayerListeners(exo)
         scope.launch {
+            snapshotFlow { Settings.shared.playAlongsideOtherApps }
+                .drop(1)
+                .collect { exo.setAudioAttributes(playbackAudioAttributes, shouldHandleAudioFocus()) }
+        }
+        scope.launch {
             ProcessLifecycleOwner
                 .get()
                 .lifecycle.currentStateFlow
@@ -1482,11 +1490,12 @@ class ExoPlaybackPlayer(
         startPositionMs: Long,
         preparePlayback: Boolean,
         recommendationsSongsOnly: Boolean,
+        castAutoplay: Boolean?,
     ) {
         cancelNextInternal()
         queue.setQueue(songs, startIndex, recommendationsSongsOnly)
         if (preparePlayback) {
-            request(queue.currentSong(), startPositionMs, resumePlayback = startPlaying)
+            request(queue.currentSong(), startPositionMs, resumePlayback = startPlaying, castAutoplay = castAutoplay)
         } else {
             val current = queue.currentSong()
             currentSongValue = current
@@ -2725,7 +2734,7 @@ class ExoPlaybackPlayer(
                 },
                 enablePromotedPlayer = {
                     applyPlaybackGains()
-                    candidate.setAudioAttributes(playbackAudioAttributes, appMayTakeAudioFocus(context))
+                    candidate.setAudioAttributes(playbackAudioAttributes, shouldHandleAudioFocus())
                     candidate.playWhenReady = shouldPlay
                 },
             )
@@ -3404,7 +3413,7 @@ class ExoPlaybackPlayer(
                                 ),
                             )
                             applyVideoSurface(candidate, surface)
-                            candidate.setAudioAttributes(playbackAudioAttributes, appMayTakeAudioFocus(context))
+                            candidate.setAudioAttributes(playbackAudioAttributes, shouldHandleAudioFocus())
                             applyPlaybackGains()
                             candidate.playWhenReady = continuePlaying
                         },
@@ -3622,6 +3631,7 @@ class ExoPlaybackPlayer(
         positionMs: Long = 0L,
         resumePlayback: Boolean = true,
         backward: Boolean = false,
+        castAutoplay: Boolean? = null,
     ) {
         song ?: return
         finishFadingOut()
@@ -3656,7 +3666,7 @@ class ExoPlaybackPlayer(
         _loadError.value = null
         if (stoppedInstance > 0L) playbackReporter.onPlaybackStopped(stoppedInstance, stoppedPosition)
         queuePlaybackRequestsState.tryEmit(
-            QueuePlaybackRequest(requestCounter, song, startPositionMs, resumePlayback, backward),
+            QueuePlaybackRequest(requestCounter, song, startPositionMs, resumePlayback, backward, castAutoplay),
         )
     }
 

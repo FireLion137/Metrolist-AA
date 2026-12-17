@@ -49,7 +49,7 @@ The second command runs desktop checks but not shared tests. Linux login needs s
 
 ### iOS
 
-Use macOS with Xcode, its command-line tools and an installed iOS Simulator runtime. Boot a simulator before using `--run`.
+Use macOS with Xcode 27.1 or later, its command-line tools and an installed iOS Simulator runtime. The Swift host reads iPhone Duo reserved regions and bar placement, which need the iOS 27.1 SDK, and apps built with older SDKs do not extend under the iPhone Duo status bar. Boot a simulator before using `--run`.
 
 ```bash
 ./scripts/build_ios.sh --sim --run
@@ -61,7 +61,7 @@ The script builds the shared Kotlin framework through the Xcode project and copi
 ./scripts/build_ios.sh --ipa
 ```
 
-This produces an unsigned `dist/Metrolist.ipa`. It needs signing or a sideloading tool before device installation. Linux can compile shared iOS sources but cannot build or run the Xcode app.
+This produces `dist/Metrolist.ipa`, signed ad hoc with the app's and widget's entitlements. Sideloading tools grant the app group only to binaries that declare it, and the widget reads playback through that group. The IPA still needs signing or a sideloading tool before device installation. Linux can compile shared iOS sources but cannot build or run the Xcode app.
 
 ## Find the code for a change
 

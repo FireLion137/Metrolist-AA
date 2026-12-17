@@ -198,7 +198,7 @@ fun currentAdaptiveLayout(
     return calculateAdaptiveLayout(
         formFactor = formFactor,
         windowSizeClass = adaptiveInfo.windowSizeClass,
-        isTabletop = adaptiveInfo.windowPosture.isTabletop,
+        isTabletop = currentWindowPosture().isTabletop,
         forceBottomNavBar = forceBottomNavBar,
         slimNavBar = slimNavBar,
     )
@@ -407,7 +407,7 @@ fun <T> AdaptiveNavigationScaffold(
                         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
                     }
                     if (floatingBar) {
-                        // Keep reporting zero height after the exit removes the animated bar.
+                        // Report zero height while the bar is hidden.
                         Box(
                             modifier =
                                 Modifier.align(Alignment.BottomCenter).onSizeChanged { size ->
