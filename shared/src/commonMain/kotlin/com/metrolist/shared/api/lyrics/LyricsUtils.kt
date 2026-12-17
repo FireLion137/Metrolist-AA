@@ -127,6 +127,11 @@ object LyricsUtils {
         return lines.lastIndex
     }
 
+    fun nextLineChangePosition(
+        lines: List<LyricsEntry>,
+        position: Long,
+    ): Long? = lines.getOrNull(findCurrentLineIndex(lines, position) + 1)?.let { it.time - LINE_SELECTION_LOOK_AHEAD_MS + 1L }
+
     fun getLineEndTime(
         line: LyricsEntry,
         nextLine: LyricsEntry?,

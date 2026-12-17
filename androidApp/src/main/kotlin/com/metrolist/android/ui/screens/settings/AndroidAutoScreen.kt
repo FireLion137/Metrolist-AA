@@ -44,6 +44,12 @@ import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.android_auto_choose_pinned_playlists
 import com.metrolist.shared.generated.resources.android_auto_local_playlist
+import com.metrolist.shared.generated.resources.android_auto_lyrics_current_line_position
+import com.metrolist.shared.generated.resources.android_auto_lyrics_layout
+import com.metrolist.shared.generated.resources.android_auto_lyrics_layout_value
+import com.metrolist.shared.generated.resources.android_auto_lyrics_lead
+import com.metrolist.shared.generated.resources.android_auto_lyrics_lead_desc
+import com.metrolist.shared.generated.resources.android_auto_lyrics_visible_lines
 import com.metrolist.shared.generated.resources.android_auto_no_playlists
 import com.metrolist.shared.generated.resources.android_auto_pinned_playlist_mode
 import com.metrolist.shared.generated.resources.android_auto_pinned_playlist_mode_desc
@@ -72,6 +78,7 @@ import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.downloaded_songs
 import com.metrolist.shared.generated.resources.hidden_item_type_auto
 import com.metrolist.shared.generated.resources.liked_songs
+import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.my_top_100
 import com.metrolist.shared.generated.resources.none
 import com.metrolist.shared.generated.resources.podcasts
@@ -95,7 +102,9 @@ import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.libraryArtwork
+import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
 import com.metrolist.shared.ui.tv.tvFocusHighlight
+import com.metrolist.shared.ui.utils.segmentedGroupShape
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -302,6 +311,98 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
                     ),
                 ),
         )
+        val storedLines = Settings.shared.androidAutoLyricsVisibleLines.coerceIn(1, 5)
+        val storedPosition = Settings.shared.androidAutoLyricsCurrentLinePosition.coerceIn(1, storedLines)
+        var visibleLines by remember { mutableIntStateOf(storedLines) }
+        var currentLinePosition by remember { mutableIntStateOf(storedPosition) }
+        var layoutDraft by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+        val leadTitle = stringResource(Res.string.android_auto_lyrics_lead)
+
+        PopupVisibility(visible = layoutDraft != null) {
+            layoutDraft?.let { (draftLines, draftPosition) ->
+                AlertDialog(
+                    onDismissRequest = { layoutDraft = null },
+                    title = { Text(stringResource(Res.string.android_auto_lyrics_layout)) },
+                    text = {
+                        SettingsSubScreenGroup(
+                            items =
+                                listOf(
+                                    listChooserSettingsItem(
+                                        title = stringResource(Res.string.android_auto_lyrics_visible_lines),
+                                        options = (1..5).toList(),
+                                        selectedOption = draftLines,
+                                        optionToString = { it.toString() },
+                                        onOptionSelected = { count ->
+                                            layoutDraft = count to draftPosition.coerceIn(1, count)
+                                        },
+                                    ),
+                                    listChooserSettingsItem(
+                                        title = stringResource(Res.string.android_auto_lyrics_current_line_position),
+                                        options = (1..draftLines).toList(),
+                                        selectedOption = draftPosition,
+                                        optionToString = { it.toString() },
+                                        onOptionSelected = { layoutDraft = draftLines to it },
+                                    ),
+                                ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                visibleLines = draftLines
+                                currentLinePosition = draftPosition.coerceIn(1, draftLines)
+                                Settings.shared.androidAutoLyricsVisibleLines = visibleLines
+                                Settings.shared.androidAutoLyricsCurrentLinePosition = currentLinePosition
+                                layoutDraft = null
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(stringResource(Res.string.save)) }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { layoutDraft = null },
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(stringResource(Res.string.cancel)) }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
+        }
+        SettingsSubScreenGroup(title = stringResource(Res.string.lyrics)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SettingsSubScreenItemRow(
+                    item =
+                        SettingsSubScreenItem(
+                            title = stringResource(Res.string.android_auto_lyrics_layout),
+                            description =
+                                stringResource(Res.string.android_auto_lyrics_layout_value, visibleLines, currentLinePosition),
+                            onClick = { layoutDraft = visibleLines to currentLinePosition },
+                        ),
+                    isFirst = true,
+                    isLast = false,
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    shape = segmentedGroupShape(isFirst = false, isLast = true, pressed = false),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 16.dp)) {
+                        LyricsOffsetEditor(
+                            offsetMs = Settings.shared.androidAutoLyricsLeadMs,
+                            onOffsetChange = { Settings.shared.androidAutoLyricsLeadMs = it },
+                            onDone = null,
+                            title = leadTitle,
+                        )
+                        Text(
+                            text = stringResource(Res.string.android_auto_lyrics_lead_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

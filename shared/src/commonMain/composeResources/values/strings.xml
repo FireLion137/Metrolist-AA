@@ -1392,6 +1392,21 @@
     <string name="android_auto_voice_search_prefer_song">Prefer song</string>
     <!-- Translators: Option label for preferring the artist when a voice query matches both a song and an artist. -->
     <string name="android_auto_voice_search_prefer_artist">Prefer artist</string>
+    <!-- Translators: Current lyric line on the Android Auto lyrics page. %1$s is the lyric text. -->
+    <string name="android_auto_lyrics_current_line">♪ %1$s</string>
+    <string name="android_auto_lyrics_blank_line" translatable="false">🎵</string>
+    <!-- Translators: Setting label for Android Auto lyrics layout. -->
+    <string name="android_auto_lyrics_layout">Lyrics layout</string>
+    <!-- Translators: Summary of the Android Auto lyrics layout. %1$d is the number of visible lines, %2$d is the current line position. -->
+    <string name="android_auto_lyrics_layout_value">%1$d visible lines, current line position: %2$d</string>
+    <!-- Translators: Setting label for Android Auto lyrics timing offset. -->
+    <string name="android_auto_lyrics_lead">Lyrics timing offset</string>
+    <!-- Translators: Description for the Android Auto lyrics timing offset setting. Explain that it is added to the global and per-song offsets, and that positive values show lyrics earlier while negative values show them later. -->
+    <string name="android_auto_lyrics_lead_desc">Added on top of the global and per-song lyric offsets. Positive values show lyrics earlier, negative values show them later.</string>
+    <!-- Translators: Setting label for how many lyric lines are shown in Android Auto. -->
+    <string name="android_auto_lyrics_visible_lines">Visible lyric lines</string>
+    <!-- Translators: Setting label for which visible line is the current lyric in Android Auto. -->
+    <string name="android_auto_lyrics_current_line_position">Current line position</string>
     <!-- Translators: Label for my top 100 in the multiple app screens. -->
     <string name="my_top_100">My top 100</string>
     <!-- Translators: Confirmation message about uploaded playlist name in the multiple app screens. -->

@@ -613,16 +613,16 @@ fun contextLyricsText(entry: LyricsEntry): String {
     }
 }
 
-private fun LyricsEntry.timedOriginalWords(): List<WordTimestamp>? =
+fun LyricsEntry.timedOriginalWords(): List<WordTimestamp>? =
     words?.filter { !it.isBackground && !it.isLineTimed && it.endTime > it.startTime }?.takeIf { it.isNotEmpty() }
 
-private fun LyricsEntry.timedRomanizedWords(): List<WordTimestamp>? =
+fun LyricsEntry.timedRomanizedWords(): List<WordTimestamp>? =
     romanizedWords?.filter { !it.isBackground && !it.isLineTimed }?.takeIf { it.isNotEmpty() }
 
-private fun LyricsEntry.originalMainText(timedWords: List<WordTimestamp>?): String =
+fun LyricsEntry.originalMainText(timedWords: List<WordTimestamp>?): String =
     timedWords?.joinToString("") { romanizedSyllableText(it) }?.trim()?.takeIf { it.isNotEmpty() } ?: text
 
-private fun LyricsEntry.distinctRomanizedText(
+fun LyricsEntry.distinctRomanizedText(
     timedWords: List<WordTimestamp>?,
     originalMainText: String,
 ): String? {

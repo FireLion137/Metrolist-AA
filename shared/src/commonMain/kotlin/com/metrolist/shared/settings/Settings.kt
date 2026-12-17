@@ -21,6 +21,9 @@ import com.metrolist.shared.constants.AiSlopBlocklistUpdatedAtKey
 import com.metrolist.shared.constants.AlbumFilter
 import com.metrolist.shared.constants.AlbumFilterKey
 import com.metrolist.shared.constants.AndroidActiveFontIdKey
+import com.metrolist.shared.constants.AndroidAutoLyricsCurrentLinePositionKey
+import com.metrolist.shared.constants.AndroidAutoLyricsLeadMsKey
+import com.metrolist.shared.constants.AndroidAutoLyricsVisibleLinesKey
 import com.metrolist.shared.constants.AndroidAutoPinnedPlaylistPlaybackModeKey
 import com.metrolist.shared.constants.AndroidAutoPinnedPlaylistsJsonKey
 import com.metrolist.shared.constants.AndroidAutoSongPlaybackModeKey
@@ -539,6 +542,9 @@ class Settings(
         AndroidAutoVoiceSearchNameConflictKey,
         AutomotiveVoiceSearchNameConflict.PREFER_SONG,
     )
+    var androidAutoLyricsLeadMs by preference(AndroidAutoLyricsLeadMsKey, 0)
+    var androidAutoLyricsVisibleLines by preference(AndroidAutoLyricsVisibleLinesKey, 3)
+    var androidAutoLyricsCurrentLinePosition by preference(AndroidAutoLyricsCurrentLinePositionKey, 2)
     var carLightsEnabled by preference(CarLightsEnabledKey, false)
     var carLightsAutoConnect by preference(CarLightsAutoConnectKey, true)
     var carLightsDeviceAddress by preference(CarLightsDeviceAddressKey, "")

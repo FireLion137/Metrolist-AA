@@ -47,9 +47,13 @@ import com.metrolist.android.playback.MusicService
 import com.metrolist.android.playback.squareMediaArtworkUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.guava.await
@@ -76,7 +80,15 @@ internal class CarMediaConnection(
     private val lifecycle: Lifecycle,
 ) {
     private var browser: ListenableFuture<MediaBrowser>? = null
+    private var connectedBrowser: MediaBrowser? = null
     private val hostPackage = carContext.hostInfo?.packageName
+
+    private val childChanges =
+        MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    // Screens sharing a parent may subscribe together (a push starts the new screen before stopping the old one),
+    // so the browser subscription is released only when the last subscriber leaves.
+    private val childSubscriptions = mutableMapOf<String, Int>()
 
     // The host shows an error for a playback template sent before a session token is registered.
     val tokenRegistered = MutableStateFlow(false)
@@ -128,12 +140,26 @@ internal class CarMediaConnection(
         val future =
             browser ?: MediaBrowser
                 .Builder(carContext, SessionToken(carContext, ComponentName(carContext, MusicService::class.java)))
-                .buildAsync()
+                .setListener(
+                    object : MediaBrowser.Listener {
+                        override fun onChildrenChanged(
+                            browser: MediaBrowser,
+                            parentId: String,
+                            itemCount: Int,
+                            params: LibraryParams?,
+                        ) {
+                            childChanges.tryEmit(parentId)
+                        }
+                    },
+                ).buildAsync()
                 .also { browser = it }
         val failure =
             try {
-                withTimeoutOrNull(CONNECT_TIMEOUT_MS) { Futures.nonCancellationPropagating(future).await() }?.let { return it }
-                IllegalStateException("Car media browser did not connect")
+                val connected =
+                    withTimeoutOrNull(CONNECT_TIMEOUT_MS) { Futures.nonCancellationPropagating(future).await() }
+                        ?: throw IllegalStateException("Car media browser did not connect")
+                connectedBrowser = connected
+                return connected
             } catch (error: CancellationException) {
                 // Only this caller's own cancellation propagates; another caller's timeout may have cancelled the shared future.
                 currentCoroutineContext().ensureActive()
@@ -142,7 +168,11 @@ internal class CarMediaConnection(
                 error
             }
         MediaBrowser.releaseFuture(future)
-        if (browser === future) browser = null
+        if (browser === future) {
+            browser = null
+            connectedBrowser = null
+            childSubscriptions.clear()
+        }
         throw failure
     }
 
@@ -192,6 +222,28 @@ internal class CarMediaConnection(
         browser.prepare()
         browser.play()
     }
+
+    fun childrenChanges(parentId: String): Flow<String> = childChanges.filter { it == parentId }
+
+    suspend fun subscribeToChildren(parentId: String) {
+        val subscribers = (childSubscriptions[parentId] ?: 0) + 1
+        childSubscriptions[parentId] = subscribers
+        if (subscribers > 1) return
+        val result = browser().subscribe(parentId, null).await()
+        check(result.resultCode == LibraryResult.RESULT_SUCCESS) {
+            "Subscribing to $parentId failed: ${result.resultCode}"
+        }
+    }
+
+    fun unsubscribeFromChildren(parentId: String) {
+        val subscribers = (childSubscriptions[parentId] ?: 0) - 1
+        if (subscribers > 0) {
+            childSubscriptions[parentId] = subscribers
+            return
+        }
+        childSubscriptions.remove(parentId)
+        connectedBrowser?.unsubscribe(parentId)
+    }
 }
 
 internal class CarBrowseScreen(
@@ -203,6 +255,7 @@ internal class CarBrowseScreen(
 ) : Screen(carContext) {
     private var sections: List<Section<*>>? = null
     private var loadJob: Job? = null
+    private var liveRefreshJob: Job? = null
 
     // One slot stays free for the row that opens the next page.
     private val pageSize =
@@ -214,9 +267,39 @@ internal class CarBrowseScreen(
         // Reload whenever the screen returns so library changes made from Now playing show up.
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
-                override fun onStart(owner: LifecycleOwner) = load()
+                override fun onStart(owner: LifecycleOwner) {
+                    load()
+                    startLiveRefresh()
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    liveRefreshJob?.cancel()
+                    liveRefreshJob = null
+                    // Only the lyrics page subscribes, so the other folders must not unsubscribe a parent they never took.
+                    if (parentId == AutomotiveMediaIds.LYRICS) media.unsubscribeFromChildren(parentId)
+                }
             },
         )
+    }
+
+    private fun startLiveRefresh() {
+        // Only the lyrics page changes on its own; other folders reload when the screen returns to the top.
+        if (parentId != AutomotiveMediaIds.LYRICS) return
+        if (liveRefreshJob?.isActive == true) return
+        liveRefreshJob =
+            lifecycleScope.launch {
+                try {
+                    media.subscribeToChildren(parentId)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Timber.w(error, "Car templates could not subscribe to %s", parentId)
+                    return@launch
+                }
+                // No drop(1): subscribing may not notify (e.g. with no song playing), so the first real change
+                // must reload. A duplicate reload is harmless because load() cancels the previous job.
+                media.childrenChanges(parentId).collect { load() }
+            }
     }
 
     private fun load() {
@@ -310,7 +393,12 @@ internal class CarBrowseScreen(
         more: Boolean,
     ): List<Section<*>> {
         val (browsable, playable) = items.partition { it.mediaMetadata.isBrowsable == true }
-        val rows = playable.map { item -> mediaRow(item) { openMediaItem(media, item) } } + listOfNotNull(if (more) moreRow() else null)
+        val rows =
+            playable.map { item ->
+                // Read-only rows (e.g. lyric lines) are displayed without a click target.
+                val readOnly = item.mediaMetadata.extras?.getBoolean(AutomotiveMediaIds.READ_ONLY_EXTRA) == true
+                mediaRow(item, onClick = if (readOnly) null else ({ openMediaItem(media, item) }))
+            } + listOfNotNull(if (more) moreRow() else null)
         return buildList {
             if (browsable.isNotEmpty()) add(GridSection.Builder().setItems(browsable.map(::gridItem)).build())
             if (rows.isNotEmpty() || browsable.isEmpty()) {
