@@ -121,17 +121,21 @@ internal class AutomotiveLyrics(
     private fun visibleRange(
         lyrics: Lyrics,
         current: Int?,
-    ): IntRange =
-        if (current == null) {
-            lyrics.lines.indices
-        } else {
-            val start = (current - 1).coerceAtLeast(0)
-            start..(start + 2).coerceAtMost(lyrics.lines.lastIndex)
-        }
+    ): IntRange {
+        if (current == null) return lyrics.lines.indices
+        val count = Settings.shared.androidAutoLyricsVisibleLines.coerceIn(1, 5)
+        val position = Settings.shared.androidAutoLyricsCurrentLinePosition.coerceIn(1, count)
+        val before = position - 1
+        val after = count - position
+        val start = (current - before).coerceIn(0, lyrics.lines.lastIndex)
+        val end = (current + after).coerceIn(start, lyrics.lines.lastIndex)
+        return start..end
+    }
 
     private fun lyricsPosition(lyrics: Lyrics): Long {
         val offset = LyricsUtils.combinedLyricsOffsetMs(lyrics.songOffsetMs, Settings.shared.globalLyricsOffsetMs)
-        return LyricsUtils.lyricsPositionForOffset(currentPositionMs(), offset) + DISPLAY_LEAD_MS
+        val leadMs = Settings.shared.androidAutoLyricsLeadMs.toLong()
+        return LyricsUtils.lyricsPositionForOffset(currentPositionMs(), offset) + leadMs
     }
 
     private suspend fun lyricsFor(song: SongItem): Lyrics =
@@ -290,9 +294,5 @@ internal class AutomotiveLyrics(
 
     private companion object {
         const val EMPTY_LYRICS_RETRY_MS = 30_000L
-
-        // Car templates reach the head unit after the host renders them, so the car page highlights
-        // lines slightly ahead of the phone. The in-app lyrics view keeps the shared look-ahead.
-        const val DISPLAY_LEAD_MS = 300L
     }
 }
