@@ -12,6 +12,11 @@ on:
         required: false
         default: true
         type: boolean
+      latest:
+        description: Mark this fork release as latest
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -37,6 +42,7 @@ jobs:
         id: release
         shell: bash
         env:
+          RELEASE_ACTOR: ${{ github.actor }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -60,9 +66,10 @@ jobs:
           echo "title=Metrolist FOSS fork $version" >> "$GITHUB_OUTPUT"
           {
             printf '# Metrolist FOSS fork build\n\n'
-            printf '> **Warning:** The files in this release are not the original files of the upstream Metrolist project. They are built from this fork and contain changes and customizations made in this repository.\n\n'
+            printf 'Released by: [@%s](https://github.com/%s)  \n' "$RELEASE_ACTOR" "$RELEASE_ACTOR"
+            printf 'Release tag: `%s`\n\n' "$RELEASE_TAG"
+            printf '> ⚠️ **Warning:** The files in this release are not the original files of the upstream Metrolist project. They are built from this fork and contain changes and customizations made in this repository.\n\n'
             printf 'App version: `%s`  \n' "$version"
-            printf 'Release tag: `%s`  \n' "$RELEASE_TAG"
             printf 'Built from commit [%s](https://github.com/%s/commit/%s).\n\n' "${GITHUB_SHA:0:7}" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
             printf 'This release contains only the signed FOSS Android APK. FOSS builds use the Last.fm values committed in this repository.\n\n'
             printf 'Please report problems with this build in this repository, not in the upstream project.\n'
@@ -140,9 +147,15 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_TITLE: ${{ needs.prepare.outputs.title }}
           PRERELEASE: ${{ inputs.prerelease }}
+          LATEST: ${{ inputs.latest }}
         run: |
           set -euo pipefail
-          args=(--title "$RELEASE_TITLE" --notes-file artifacts/notes/release-notes.md --latest=false)
+          args=(--title "$RELEASE_TITLE" --notes-file artifacts/notes/release-notes.md)
+          if [[ "$LATEST" == true ]]; then
+            args+=(--latest)
+          else
+            args+=(--latest=false)
+          fi
           if [[ "$PRERELEASE" == true ]]; then
             args+=(--prerelease)
           fi
