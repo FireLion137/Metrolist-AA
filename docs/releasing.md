@@ -87,13 +87,13 @@ After publication, the workflow downloads assets and generates the `distribution
 
 `.github/workflows/release-foss.yml` publishes only the signed Android FOSS APK from a manually selected ref. It does not change `appVersion`, build or publish other platforms, or use Last.fm, Lyprio or Sentry credentials. The English release notes state that the files are not upstream Metrolist files but a modified fork build from this repository.
 
-Configure the Android signing secrets, then dispatch the workflow with a release tag:
+Configure the Android signing secrets, then dispatch the workflow with a fork-specific tag such as `fork-14.2.0-foss-1`:
 
 ```bash
-gh workflow run release-foss.yml --ref <branch> -f tag=<tag>
+gh workflow run release-foss.yml --ref <branch> -f tag=fork-14.2.0-foss-1
 ```
 
-The `prerelease` input defaults to true. A rerun with the same tag updates that release instead of creating another one. The release contains `Metrolist-foss.apk` and `SHA256SUMS`.
+Do not use `vMAJOR.MINOR.PATCH` or `nightly` as the tag; those would trigger the stable release workflow or replace the nightly release. The `prerelease` input defaults to true. A rerun with the same tag updates that release instead of creating another one. The release contains `Metrolist-foss.apk` and `SHA256SUMS`.
 
 ## macOS runners
 
