@@ -13,8 +13,9 @@ on:
 jobs:
   finalize-sentry:
     name: Finalize Sentry releases
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     permissions:
       contents: read
     steps:

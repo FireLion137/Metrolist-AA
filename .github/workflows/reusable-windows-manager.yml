@@ -7,10 +7,6 @@ on:
         description: JSON array of installer architectures to build, from x64 and arm64
         default: '["x64","arm64"]'
         type: string
-      flex-scheduling:
-        description: Let Blacksmith x64 jobs wait for capacity
-        default: false
-        type: boolean
       test-signing:
         description: Build on GitHub runners with version metadata for SignPath
         default: false
@@ -35,8 +31,9 @@ on:
 jobs:
   build:
     name: Windows manager (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'arm64' && (inputs.test-signing && 'windows-11-arm' || vars.WINDOWS_ARM64_RUNNER || 'windows-11-arm') || (inputs.test-signing && 'windows-2025' || format('blacksmith-2vcpu-windows-2025{0}', inputs.flex-scheduling && ';scheduling=flex' || '')) }}
-    timeout-minutes: 30
+    runs-on: ${{ matrix.arch == 'arm64' && (inputs.test-signing && 'windows-11-arm' || vars.WINDOWS_ARM64_RUNNER || 'windows-11-arm') || (inputs.test-signing && 'windows-2025' || 'windows-2025') }}
+    timeout-minutes: 60
+
     permissions:
       contents: read
     strategy:

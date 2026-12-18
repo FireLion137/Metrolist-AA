@@ -19,8 +19,9 @@ jobs:
       actions: read
       checks: read
     name: Validate stable release
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -263,8 +264,9 @@ jobs:
       - linux
       - macos
       - ios
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     permissions:
       contents: write
     steps:
@@ -395,8 +397,9 @@ jobs:
   distribution:
     name: Generate distribution recipes
     needs: [prepare, publish]
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     permissions:
       contents: read
     steps:
@@ -435,8 +438,9 @@ jobs:
   propose-distribution:
     name: Propose ${{ matrix.kind }} update
     needs: [prepare, distribution]
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     permissions:
       contents: read
     strategy:
@@ -475,8 +479,9 @@ jobs:
   nix:
     name: Pin the Nix flake
     needs: [prepare, distribution]
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     continue-on-error: true
     permissions:
       contents: write
@@ -512,8 +517,9 @@ jobs:
   winget:
     name: Submit to WinGet
     needs: [prepare, publish]
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     # A WinGet hiccup must not fail a published release.
     continue-on-error: true
     permissions:
@@ -535,8 +541,9 @@ jobs:
   flatpark:
     name: Notify flatpark
     needs: publish
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     continue-on-error: true
     permissions: {}
     steps:
@@ -594,8 +601,9 @@ jobs:
       - ios
       - publish
       - finalize-sentry
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     permissions:
       actions: write
       contents: read

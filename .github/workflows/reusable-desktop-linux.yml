@@ -55,8 +55,9 @@ on:
 jobs:
   package:
     name: ${{ matrix.arch }} AppImage
-    runs-on: ${{ matrix.arch == 'arm64' && 'blacksmith-8vcpu-ubuntu-2404-arm' || 'blacksmith-4vcpu-ubuntu-2404' }}
-    timeout-minutes: 45
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+
     strategy:
       fail-fast: false
       # Per-architecture values are expressions: include entries would add jobs for architectures left out.
@@ -139,7 +140,8 @@ jobs:
 
       - name: Install launch smoke dependencies
         if: inputs.run-verification
-        timeout-minutes: 3
+        timeout-minutes: 6
+
         shell: bash
         run: |
           sudo apt-get update
@@ -151,7 +153,8 @@ jobs:
       - name: Smoke test Linux AppImage
         if: inputs.run-verification
         id: smoke
-        timeout-minutes: 3
+        timeout-minutes: 6
+
         shell: bash
         env:
           PACKAGE_PATH: ${{ steps.package.outputs.path }}

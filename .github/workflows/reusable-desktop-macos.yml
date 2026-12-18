@@ -8,11 +8,6 @@ on:
         required: false
         default: '["arm64", "x64"]'
         type: string
-      flex-scheduling:
-        description: Queue nightly builds on spare Blacksmith capacity
-        required: false
-        default: false
-        type: boolean
       app-version:
         description: Override the shared app version with nightly commit metadata
         required: false
@@ -70,8 +65,9 @@ on:
 jobs:
   package:
     name: ${{ matrix.arch }}
-    runs-on: ${{ matrix.arch == 'x64' && inputs.x64-use-intel-runner && 'macos-15-intel' || format('blacksmith-6vcpu-macos-15{0}', inputs.flex-scheduling && ';scheduling=flex' || '') }}
-    timeout-minutes: 35
+    runs-on: ${{ matrix.arch == 'x64' && inputs.x64-use-intel-runner && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 70
+
     strategy:
       fail-fast: false
       matrix:
@@ -219,7 +215,8 @@ jobs:
       - name: Smoke test macOS DMG
         if: inputs.run-verification
         id: smoke
-        timeout-minutes: 3
+        timeout-minutes: 6
+
         shell: bash
         env:
           PACKAGE_PATH: ${{ steps.package.outputs.path }}

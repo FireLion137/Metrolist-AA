@@ -14,7 +14,6 @@
 <br>
 
 <div style="display: flex; gap: 0.5rem; align-items: center;">
-  <a href="https://www.blacksmith.sh"><img src="assets/blacksmith-powered.svg" alt="CI powered by Blacksmith" height="32" /></a>
   <a href="https://signpath.org"><img src="assets/signpath-powered.svg" alt="Signing powered by SignPath" height="32" /></a>
   <a href="https://sentry.io"><img src="assets/sentry-powered.svg" alt="Monitoring powered by Sentry" height="32" /></a>
   <a href="https://app.greptile.com/signup?ref=MTM4MzkwOjA5NzYwNWQ3LTcxMjEtNDFhZS04MzRkLTExOTNiNGYzYWRkYQ=="><img src="assets/greptile-powered.svg" alt="Reviews powered by Greptile" height="32" /></a>
@@ -238,10 +237,6 @@ Metrolist uses these projects and services.
     <tr>
       <td align="center"><a href="https://github.com/MetrolistGroup/metroserver">metroserver</a></td>
       <td>Listen Together real-time synchronization backend</td>
-    </tr>
-    <tr>
-      <td align="center"><a href="https://www.blacksmith.sh">Blacksmith</a></td>
-      <td>GitHub Actions runners for CI</td>
     </tr>
     <tr>
       <td align="center"><a href="https://app.greptile.com/signup?ref=MTM4MzkwOjA5NzYwNWQ3LTcxMjEtNDFhZS04MzRkLTExOTNiNGYzYWRkYQ==">Greptile</a></td>

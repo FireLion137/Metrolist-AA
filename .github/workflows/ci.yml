@@ -20,8 +20,9 @@ jobs:
   changes:
     name: Select checks and repository checks
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     outputs:
       android: ${{ steps.paths.outputs.android }}
       desktop: ${{ steps.paths.outputs.desktop }}

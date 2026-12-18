@@ -42,14 +42,15 @@ jobs:
   build:
     name: Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
+
     strategy:
       fail-fast: false
       matrix:
         include: >-
           ${{ fromJSON(!inputs.include-arm64
-            && '[{"arch":"x64","runner":"blacksmith-4vcpu-ubuntu-2604"}]'
-            || '[{"arch":"x64","runner":"blacksmith-4vcpu-ubuntu-2604"},{"arch":"arm64","runner":"blacksmith-4vcpu-ubuntu-2604-arm"}]') }}
+            && '[{"arch":"x64","runner":"ubuntu-latest"}]'
+            || '[{"arch":"x64","runner":"ubuntu-latest"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

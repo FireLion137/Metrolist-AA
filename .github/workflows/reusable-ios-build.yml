@@ -3,11 +3,6 @@ name: Reusable iOS Build
 on:
   workflow_call:
     inputs:
-      flex-scheduling:
-        description: Queue nightly builds on spare Blacksmith capacity
-        required: false
-        default: false
-        type: boolean
       app-version:
         description: Override the shared app version with nightly commit metadata
         required: false
@@ -66,8 +61,9 @@ jobs:
   build-ios:
     name: Validate iOS
     if: inputs.run-verification
-    runs-on: ${{ inputs.flex-scheduling && 'blacksmith-6vcpu-macos-27;scheduling=flex' || 'blacksmith-6vcpu-macos-27' }}
-    timeout-minutes: 45
+    runs-on: macos-15
+    timeout-minutes: 90
+
     env:
       LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
       LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
@@ -168,8 +164,9 @@ jobs:
   package-ios:
     name: Package iOS IPA
     if: inputs.build-ipa || inputs.upload-artifact || inputs.staging-release-tag != ''
-    runs-on: ${{ inputs.flex-scheduling && 'blacksmith-6vcpu-macos-27;scheduling=flex' || 'blacksmith-6vcpu-macos-27' }}
-    timeout-minutes: 45
+    runs-on: macos-15
+    timeout-minutes: 90
+
     env:
       LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
       LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
