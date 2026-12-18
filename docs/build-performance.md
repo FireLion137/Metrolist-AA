@@ -68,7 +68,7 @@ After an FFmpeg update, test the packages on every platform, including Native Im
 
 ## Runners
 
-Workflows run on GitHub-hosted runners: `ubuntu-latest` for x64 Linux jobs, `ubuntu-24.04-arm` for Linux ARM64 jobs, `windows-2025` for Windows x64 jobs and `macos-15` for macOS/iOS jobs. Windows ARM64 packages natively on GitHub's `windows-11-arm` runner; the `WINDOWS_ARM64_RUNNER` repository variable selects a different native runner. macOS x64 packaging can use `macos-15-intel` when selected by the workflow input or repository variable. iOS release links the device framework in its own step before Xcode packaging; the simulator and device frameworks target different architectures and cannot share a link.
+Workflows run on GitHub-hosted runners: `ubuntu-latest` for x64 Linux jobs, `ubuntu-24.04-arm` for Linux ARM64 jobs, `windows-2025` for Windows x64 jobs, `macos-15` for macOS jobs and `xcode-27` for iOS jobs, which need Xcode 27.1. Windows ARM64 packages natively on GitHub's `windows-11-arm` runner; the `WINDOWS_ARM64_RUNNER` repository variable selects a different native runner. macOS x64 packaging can use `macos-15-intel` when selected by the workflow input or repository variable. iOS release links the device framework in its own step before Xcode packaging; the simulator and device frameworks target different architectures and cannot share a link.
 
 ## Runner selection
 
