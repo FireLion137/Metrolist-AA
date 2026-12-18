@@ -1575,10 +1575,11 @@ internal class IosPlaybackController(
                                     }
                                     if (nextQueuedSong == null) {
                                         // Queue the suggestion just before the crossfade window so it can be prepared
-                                        // and faded into. Earlier promotion would persist an unplayed recommendation.
+                                        // and faded into. Earlier promotion would show an unplayed recommendation in the queue,
+                                        // but AirPlay buffers so far ahead that the fade needs the song as early as possible.
                                         combine(player.currentPosition, player.duration) { position, duration ->
-                                            val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
-                                            Settings.shared.crossfadeEnabled && duration > 0L && duration - position <= leadMs
+                                            Settings.shared.crossfadeEnabled && duration > 0L &&
+                                                (player.airPlayRoute || duration - position <= suggestionPrepareLeadMs())
                                         }.first { it }
                                         // Waiting can outlive a signed URL; the resolver reuses only fresh cache entries.
                                         resource = resolveAudioResource(nextSong)
@@ -1661,13 +1662,15 @@ internal class IosPlaybackController(
                     }
                 }.collect { (instance, position, duration) ->
                     val promoted = promotedSuggestion ?: return@collect
-                    val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
                     // Replaying an earlier entry or seeking back leaves the preparation window.
                     // The extra lead allows small duration corrections before demoting the suggestion.
                     if (instance != null &&
                         (
                             instance != promoted.playbackInstanceId ||
-                                (duration > 0L && duration - position > leadMs + SUGGESTION_PREPARE_LEAD_MS)
+                                (
+                                    !player.airPlayRoute && duration > 0L &&
+                                        duration - position > suggestionPrepareLeadMs() + SUGGESTION_PREPARE_LEAD_MS
+                                )
                         ) &&
                         pendingPlayback.value == null && !player.isCrossfadeReportingActive.value
                     ) {
@@ -1952,6 +1955,7 @@ internal class IosPlaybackController(
         if (guestLocked) return
         val songs = queue.ifEmpty { listOf(song) }
         if (songs.none { !it.isUnavailable }) return
+        val shuffleNewQueue = shuffle || retainQueueShuffle()
         if (interceptDeviceCommand(
                 DcPlaybackCommand(
                     DcPlaybackAction.REPLACE_QUEUE,
@@ -1960,7 +1964,7 @@ internal class IosPlaybackController(
                     title = title,
                     finite = queue.isNotEmpty(),
                     songsOnly = songsOnly,
-                    enabled = shuffle,
+                    enabled = shuffleNewQueue,
                     preserveHistory = false,
                     startPlaying = localSongChangeStartsPlayback(),
                 ),
@@ -1973,9 +1977,20 @@ internal class IosPlaybackController(
         clearRadioState()
         recommendationsSongsOnly = songsOnly
         isFiniteQueue = queue.isNotEmpty()
-        val selectedSong = requestPlayback(song, songs, index, startPlaying = localSongChangeStartsPlayback(), shuffle = shuffle) ?: return
+        val selectedSong =
+            requestPlayback(
+                song,
+                songs,
+                index,
+                startPlaying = localSongChangeStartsPlayback(),
+                preserveShuffle = false,
+                shuffle = shuffleNewQueue,
+            ) ?: return
         if (queue.size <= 1 && selectedSong.startsRadio) bootstrapRecommendations(selectedSong.id)
     }
+
+    private fun retainQueueShuffle(): Boolean =
+        Settings.shared.persistentShuffleAcrossQueues && (controllerPlayback.value?.queue?.isShuffled ?: isShuffled.value)
 
     override fun playQueue(
         songs: List<SongItem>,
@@ -1993,6 +2008,8 @@ internal class IosPlaybackController(
                     index = adjustedIndex,
                     title = queueTitle,
                     finite = true,
+                    enabled = retainQueueShuffle(),
+                    preserveHistory = false,
                     startPlaying = localSongChangeStartsPlayback(),
                 ),
             )
@@ -2410,6 +2427,8 @@ internal class IosPlaybackController(
         ) {
             return
         }
+        // Over AirPlay a suggestion can wait in the queue for most of the song; an added song still plays before it.
+        if (player.duration.value - player.currentPosition.value > suggestionPrepareLeadMs()) revokePromotedSuggestion()
         editQueue { addToQueue(songs, Settings.shared.preventDuplicateTracksInQueue) }
         selectIdleQueue()
     }
@@ -2450,17 +2469,26 @@ internal class IosPlaybackController(
         songs: List<SongItem>,
         startIndex: Int,
         title: String?,
+        shouldCommit: () -> Boolean,
     ): String? {
         deviceConnectRemote?.stopAndAwait(clearPeers = false)
         val song = songs.getOrNull(startIndex) ?: return null
         val selected =
-            requestPlayback(song, songs, startIndex, startPositionMs = 0L, startPlaying = false, preserveShuffle = false) ?: return null
+            requestPlayback(
+                song,
+                songs,
+                startIndex,
+                startPositionMs = 0L,
+                startPlaying = false,
+                preserveShuffle = false,
+                shouldCommit = shouldCommit,
+            ) ?: return null
         val job = resolveJob
         job?.invokeOnCompletion { error ->
             if (error == null && resolveJob === job) {
                 if (pendingPlayback.value != null) {
                     discardPendingPlayback()
-                } else {
+                } else if (shouldCommit()) {
                     clearRadioState()
                     isFiniteQueue = true
                     queueTitle.value = title
@@ -2490,6 +2518,8 @@ internal class IosPlaybackController(
         player.pause()
         savePlaybackState()
     }
+
+    private fun suggestionPrepareLeadMs(): Long = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
 
     private fun revokePromotedSuggestion(restoreToSuggestions: Boolean = true) {
         val promoted = promotedSuggestion ?: return
@@ -2541,6 +2571,8 @@ internal class IosPlaybackController(
     ) {
         if (guestLocked || controllerPlayback.value != null) return
         if (suggestedTracks.value.none { it.id == song.id }) return
+        // A suggestion that was queued ahead of its fade would stay behind the chosen one without being played.
+        revokePromotedSuggestion()
         val queue = activeQueue
         suggestedTracks.value = suggestedTracks.value.filterNot { it.id == song.id }
         requestPlayback(song, queue + song, queue.size, startPlaying = startPlaying)

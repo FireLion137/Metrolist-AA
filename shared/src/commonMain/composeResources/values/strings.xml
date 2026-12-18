@@ -644,16 +644,10 @@
     <string name="youtube_canvas_quality">YouTube canvas quality</string>
     <!-- Translators: Supporting text for YouTube canvas quality. This is independent from normal music video quality. -->
     <string name="youtube_canvas_quality_desc">Resolution for YouTube music videos used as canvas backgrounds</string>
-    <!-- Translators: Option or section label for YouTube canvas playback mode. -->
-    <string name="youtube_canvas_mode">YouTube canvas playback</string>
     <!-- Translators: Section heading for YouTube videos used as animated Canvas artwork. -->
     <string name="youtube_video_canvas">YouTube video canvas</string>
     <!-- Translators: Switch that enables music-video playback while retaining audio-only playback for video songs when off. -->
     <string name="play_music_videos">Play music videos</string>
-    <!-- Translators: YouTube canvas mode that loops several short segments. -->
-    <string name="youtube_canvas_mode_short_clips">Short clips</string>
-    <!-- Translators: YouTube canvas mode that plays the full video. -->
-    <string name="youtube_canvas_mode_full_video">Full music video</string>
     <!-- Translators: Supporting text beneath the Canvas option in the settings. -->
     <string name="player_canvas_desc">Play Spotify and YouTube Canvas videos behind the expanded player when available. Uses more storage and mobile data.</string>
     <!-- Translators: Imperative action label for enable animated covers in the settings. -->
@@ -1086,6 +1080,24 @@
     <string name="app_icon_gradient_light">Gradient Light</string>
     <string name="app_icon_train_black">Train Black</string>
     <string name="app_icon_train_white">Train White</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_palestine">Palestine</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_plus">Plus</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_pink_sass">Pink Sass</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_midnight_blue">Midnight Blue</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_electric_lime">Electric Lime</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_ember">Ember</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_deep_teal">Deep Teal</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_lavender">Lavender</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_grape">Grape</string>
     <!-- Translators: Imperative action label for choose in the font settings. -->
     <string name="app_font_choose">Choose font file</string>
     <!-- Translators: Supporting text beneath the picker option; retained for translation compatibility but not currently referenced by app code. -->
@@ -1349,7 +1361,7 @@
     <!-- Translators: Option or section label for pinned playlists in the Android Auto settings. -->
     <string name="android_auto_pinned_playlists">Pinned driving playlists</string>
     <!-- Translators: Supporting text beneath the pinned playlists option in the Android Auto settings. -->
-    <string name="android_auto_pinned_playlists_desc">Choose up to six playlists to show first on the car home screen for one-tap playback. Their selection order is preserved.</string>
+    <string name="android_auto_pinned_playlists_order">Playlists appear on the car home screen in the order you pin them.</string>
     <!-- Translators: Option or section label for pinned playlists count in the Android Auto settings. %1$d is the pinned playlist count; %2$d is the total playlist count. -->
     <string name="android_auto_pinned_playlists_count">Pinned: %1$d of %2$d</string>
     <!-- Translators: Imperative action label for choose pinned playlists in the Android Auto settings. -->
@@ -1733,6 +1745,8 @@
     <string name="minimum_song_duration">Minimum song duration</string>
     <!-- Translators: Supporting text beneath the minimum song duration option in the settings. %1$d is the minimum duration in seconds. -->
     <string name="minimum_song_duration_desc">Hide songs shorter than %1$d seconds</string>
+    <string name="skip_soundproof_artists">Skip AI music with SoundProof</string>
+    <string name="skip_soundproof_artists_desc">Download the SoundProof list from GitHub daily. Metrolist checks artist names on this device and may skip artists who share a name. Data by NuclearBlox (ODbL 1.0) and Soul0verAI by xoundbyte (CC BY 4.0).</string>
     <!-- Translators: Imperative action label for block AI slop artists in the settings. -->
     <string name="block_ai_slop_artists">Hide AI-generated music</string>
     <!-- Translators: Supporting text beneath the block AI slop artists option in the settings. -->
@@ -1796,6 +1810,7 @@
     <string name="listen_together_host">Host</string>
     <!-- Verb for the tab that starts a room. listen_together_host names the host role. -->
     <string name="listen_together_host_action">Host</string>
+    <string name="listen_together_transfer_host">Transfer host</string>
 
     <!-- Settings: Player Style -->
     <!-- Translators: Option or section label for player type in the settings. -->
@@ -5361,6 +5376,9 @@
     <string name="partial_song_count">≥ %1$s</string>
     <string name="http_status_code">HTTP %1$d</string>
     <string name="recognition_match_found">Match found</string>
+    <string name="recognition_resolving_youtube">Finding on YouTube Music…</string>
+    <string name="recognition_not_on_youtube">No match found on YouTube Music</string>
+    <string name="search_in_app">Search in Metrolist</string>
     <string name="recognition_listening_hint">Hold your phone near the music</string>
     <string name="recognition_listening_internal_hint">Listening to device audio</string>
     <string name="no_recognized_songs_hint">Songs you identify will show up here.</string>
@@ -5695,7 +5713,7 @@
     <string name="keep_paused_on_song_change">Keep paused when changing songs</string>
     <string name="keep_paused_on_song_change_description">Stay paused when skipping or selecting another song on this device</string>
     <string name="play_alongside_other_apps">Play alongside other apps</string>
-    <string name="play_alongside_other_apps_description">Keep music playing when other apps play audio or use the microphone. Metrolist won't request audio focus.</string>
+    <string name="play_alongside_other_apps_description">Keep music playing when other apps play audio or use the microphone. Metrolist won't request audio focus except in cars, which need it to play sound.</string>
     <string name="crash_action_download" translatable="false">Download</string>
     <string name="crash_back" translatable="false">Back</string>
     <string name="crash_cancel" translatable="false">Cancel</string>
@@ -5815,7 +5833,6 @@
     <string name="settings_player_control_summary">Show this control in the expanded player</string>
     <string name="settings_mini_player_control_summary">Show this control in the mini player</string>
     <string name="settings_mini_player_progress_summary">Show playback progress around the mini player's artwork</string>
-    <string name="settings_canvas_playback_summary">Play short clips or the full music video behind the player</string>
     <string name="settings_normalization_summary">Balance volume between songs to avoid large changes</string>
     <string name="settings_loudness_target_summary">Set the target loudness when audio normalization is on</string>
     <string name="settings_stop_on_close_summary">Stop playback when Metrolist is swiped out of recent apps. On Android TV, playback also pauses when you leave the app.</string>

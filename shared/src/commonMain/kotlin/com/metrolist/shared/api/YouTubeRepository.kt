@@ -33,6 +33,7 @@ import com.metrolist.shared.api.YouTubeResponseParser.primitiveText
 import com.metrolist.shared.api.YouTubeResponseParser.runText
 import com.metrolist.shared.api.YouTubeResponseParser.secondarySectionList
 import com.metrolist.shared.api.YouTubeResponseParser.sectionListRenderer
+import com.metrolist.shared.api.YouTubeResponseParser.songLibraryFeedbackToken
 import com.metrolist.shared.api.YouTubeResponseParser.textContent
 import com.metrolist.shared.api.YouTubeResponseParser.uploadShelfObjects
 import com.metrolist.shared.api.musicvideo.MusicVideoCounterpart
@@ -2147,15 +2148,27 @@ class YouTubeRepository(
         }
     }
 
-    suspend fun likeVideo(videoId: String): Boolean =
-        runSongVote { session -> innerTube.likeVideo(YouTubeClient.WEB_REMIX, videoId, session) }
+    internal fun songVoteSession(): InnerTube.SessionSnapshot = innerTube.sessionSnapshot()
+
+    internal suspend fun sendSongVote(
+        videoId: String,
+        vote: SongVote,
+        requestSession: InnerTube.SessionSnapshot,
+    ): Boolean =
+        runSongVote(requestSession) { session ->
+            when (vote) {
+                SongVote.LIKE -> innerTube.likeVideo(YouTubeClient.WEB_REMIX, videoId, session)
+                SongVote.DISLIKE -> innerTube.dislikeVideo(YouTubeClient.WEB_REMIX, videoId, session)
+                SongVote.INDIFFERENT -> innerTube.unlikeVideo(YouTubeClient.WEB_REMIX, videoId, session)
+            }
+        }
 
     internal suspend fun likeVideos(
         videoIds: List<String>,
+        requestSession: InnerTube.SessionSnapshot?,
         onLiked: suspend (String) -> Unit = {},
     ): SongVoteBatchResult {
-        val requestSession = innerTube.sessionSnapshot()
-        if (!innerTube.hasSapCookieAuth(requestSession)) {
+        if (requestSession == null || !innerTube.hasSapCookieAuth(requestSession)) {
             return SongVoteBatchResult(
                 authenticated = false,
                 succeededIds = emptyList(),
@@ -2165,13 +2178,7 @@ class YouTubeRepository(
         videoIds.forEach { videoId ->
             val success =
                 try {
-                    runSongVote(requestSession) { session ->
-                        innerTube.likeVideo(
-                            YouTubeClient.WEB_REMIX,
-                            videoId,
-                            session,
-                        )
-                    }
+                    sendSongVote(videoId, SongVote.LIKE, requestSession)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -2184,12 +2191,6 @@ class YouTubeRepository(
         }
         return SongVoteBatchResult(authenticated = true, succeededIds = succeeded)
     }
-
-    suspend fun dislikeVideo(videoId: String): Boolean =
-        runSongVote { session -> innerTube.dislikeVideo(YouTubeClient.WEB_REMIX, videoId, session) }
-
-    suspend fun unlikeVideo(videoId: String): Boolean =
-        runSongVote { session -> innerTube.unlikeVideo(YouTubeClient.WEB_REMIX, videoId, session) }
 
     suspend fun deleteUploadedSong(entityId: String): Boolean =
         try {
@@ -2870,6 +2871,16 @@ class YouTubeRepository(
         }
     }
 
+    internal suspend fun getSongLibraryFeedbackToken(
+        videoId: String,
+        saved: Boolean,
+        session: InnerTube.SessionSnapshot,
+    ): String {
+        val response = nextResponse(videoId = videoId, session = session)
+        if (response.isYouTubeLoggedOut()) throw YouTubeSessionExpiredException()
+        return checkNotNull(response.songLibraryFeedbackToken(videoId, saved)) { "Missing library feedback token" }
+    }
+
     suspend fun startRadio(videoId: String): List<SongItem> =
         startRadioQueue(videoId, playlistId = if (Settings.shared.classicRecommendations) null else "RDAMVM$videoId").songs
 
@@ -3107,6 +3118,16 @@ class YouTubeRepository(
         } catch (_: Exception) {
             false
         }
+
+    internal suspend fun fetchPlaylistThumbnail(playlistId: String): String? {
+        val session = innerTube.sessionSnapshot()
+        val response =
+            innerTube
+                .browse(YouTubeClient.WEB_REMIX, browseId = playlistId.toPlaylistBrowseId(), setLogin = true)
+                .bodyLimited<BrowseResponse>(FEED_RESPONSE_LIMIT)
+        requireVisitorCompatibleSession(session)
+        return YouTubePlaylistParser.microformatThumbnail(response)
+    }
 
     suspend fun fetchArtistThumbnail(browseId: String): String? =
         try {

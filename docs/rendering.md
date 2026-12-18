@@ -8,7 +8,7 @@ Player and collection artwork use square, centered crops. Full-player video thum
 
 Apple Music animated covers match versioned tracks against their full catalog titles before using the album artwork. Track and album qualifiers treat brackets and parentheses equally. Consecutive album notes beginning with `+` in trailing parentheses or brackets are ignored before matching names and detecting explicit or clean editions. Single and EP suffixes may differ across catalogs, while release labels such as Taylor's Version and Deluxe remain significant. A known album must match; only tracks without an album can fall back to a self-titled release. The updated matcher discards stored lookup results from the previous rules. Android also bypasses downloaded Apple Music covers stored before this matcher change.
 
-Spotify Canvas tries tracks from the requested album first, then other releases that pass the same title, artist and duration checks. This lets an EP or album track use a Canvas available on its single. Each Spotify track ID is queried at most once per lookup.
+Spotify Canvas searches in the selected content language because Spotify localizes artist names and search results. It tries tracks from the requested album first, then other releases that pass the same title, artist and duration checks. This lets an EP or album track use a Canvas available on its single. Each Spotify track ID is queried at most once per lookup.
 
 Desktop tries enabled Spotify Canvas and Apple Music providers in the configured source order and stops at the first result. A miss or provider failure starts the next lookup; cancellation stops the request. This avoids unused fallback requests on a preferred-provider hit, while misses wait for the preferred lookup before trying the fallback. Desktop asks Apple Music for the square result without resolving a separate tall variant. Existing complete Apple cache entries remain reusable; square-only results use separate cache keys so they cannot suppress tall artwork for other callers. Android keeps its existing lookup flow and square/tall resolution.
 
@@ -133,7 +133,7 @@ Generated palettes use MaterialKolor 6's upstream color engine, which corrects E
 
 Android publishes system dark mode to shared settings before palette resolution. Check Auto mode after a system theme change. Player action groups use Screen blending over non-solid dark backgrounds and SrcOver in light mode or over solid backgrounds. Filled player controls pair surface-variant containers with on-surface-variant icons, including over artwork in light mode.
 
-Static fullscreen artwork uses normal compositing for player controls so bright covers cannot wash out their containers and icons. In portrait, the title, artist and controls stay white on every cover. The artwork bleed draws a scrim in the cover's darkened shadow tone instead: it fades in above the measured title, deepens toward the bottom edge, and a lighter one sits under the status bar and top buttons.
+Static fullscreen artwork uses normal compositing for player controls so bright covers cannot wash out their containers and icons. In portrait, the title, artist and seek bar timers stay white on every cover, while the seek bar and buttons keep the player palette. The artwork bleed draws a scrim in the cover's darkened shadow tone instead: it fades in above the measured title, deepens toward the bottom edge, and a lighter one sits under the status bar and top buttons.
 
 Android status-bar icons follow the full player's foreground contrast while the player is visible. Collapsing the player or pausing the activity releases its override, so the app theme and artist header control the icons again.
 
@@ -145,7 +145,7 @@ Car lights take the primary, secondary and tertiary roles of the scheme the app 
 
 On iOS, wide windows can show artwork beside the controls. Portrait windows keep the single-column layout for canvas playback, the active lyric line and full lyrics. In landscape the lyrics get the wider pane, with the playback and queue controls grouped alongside them.
 
-The landscape TV player keeps artwork backgrounds visible through a dark scrim behind its controls. Solid backgrounds keep their surface and content color pair. Both color changes animate with the theme motion scheme.
+The landscape TV player uses Liquid's own shading behind the controls. Fullscreen covers and other artwork backgrounds keep the TV scrim. Solid backgrounds keep their surface and content color pair. Both color changes animate with the theme motion scheme.
 
 The full-screen artwork style also applies to audio tracks in immersive landscape mode. Immersive mode hides system bars without changing the selected artwork style. Playing music videos retain their inline surface and fullscreen controls.
 
