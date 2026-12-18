@@ -83,18 +83,6 @@ Android release builds preserve class/method names but optimize line numbers. Us
 
 After publication, the workflow downloads assets and generates the `distribution-recipes` artifact. External draft PRs require separate configuration; see [distribution](distribution.md#optional-external-proposals).
 
-## Manual fork FOSS releases
-
-`.github/workflows/release-foss.yml` publishes only the signed Android FOSS APK from a manually selected ref. It does not change `appVersion`, build or publish other platforms, or use Last.fm, Lyprio or Sentry credentials. The English release notes state that the files are not upstream Metrolist files but a modified fork build from this repository.
-
-Configure the Android signing secrets, then dispatch the workflow with a release tag:
-
-```bash
-gh workflow run release-foss.yml --ref <branch> -f tag=<tag>
-```
-
-The `prerelease` input defaults to true. A rerun with the same tag updates that release instead of creating another one. The release contains `Metrolist-foss.apk` and `SHA256SUMS`.
-
 ## macOS runners
 
 Both architectures normally package on Apple Silicon; x64 runtime tools run under Rosetta. Set `MACOS_X64_USE_INTEL_RUNNER=true` before a new release run to select Intel for x64. Asset names and architecture checks stay the same. See [manual package verification](desktop.md#macos-package-verification).
