@@ -18,7 +18,7 @@ Packaging jobs always keep the macOS architecture inspection, APK signature chec
 
 ## Caches
 
-Blacksmith routes the upstream `actions/cache` and Gradle setup requests to its [colocated cache](https://docs.blacksmith.sh/blacksmith-caching/dependencies-actions). Keep the pinned upstream actions; no cache fork, extra cache step or sticky disk is needed. Preserve these rules when changing workflows:
+Workflows use the pinned upstream `actions/cache` and Gradle setup actions on GitHub-hosted runners. Keep the pinned upstream actions. Preserve these rules when changing workflows:
 
 - Verification builds use `-Pmetrolist.sourceRevision=` to avoid invalidating Kotlin compilation on every commit. Published packages keep the real revision. On iOS, clear it only for backend tests, not the Xcode archive.
 - Give each distinct task graph its own `prepare-ci-gradle` cache scope. Android debug and release, and iOS tests and packaging, must not overwrite each other's caches.
@@ -34,11 +34,11 @@ Gradle setup restores dependencies and the local task cache, including WebView o
 
 Compose disables jlink caching because it does not declare the JDK tools as inputs, so the runtime task supplies the fingerprint described above. Do not substitute timestamps or credentials to get cache hits.
 
-[Sticky disks](https://docs.blacksmith.sh/blacksmith-caching/dependencies-sticky-disks) are not used because they allow PR writes unless dashboard branch protection is enabled, which workflow code cannot enforce.
+PRs may restore caches but must not save them, so a PR cannot poison a cache used by main or release builds.
 
 ## FFmpeg cache
 
-The [desktop-ffmpeg action](../.github/actions/desktop-ffmpeg/action.yml) restores a minimal FFmpeg JAR for Linux x64/ARM64, Windows x64/ARM64 or macOS x64/ARM64. Its Actions cache key contains the runner OS and architecture, the compiler identity (Apple clang on macOS, the Visual Studio version on Windows; Linux uses the container image pinned in `config.json`), the JavaCPP platform and `hashFiles` over `scripts/ffmpeg/**`, the action and the Linux audio-library verifier. It uses the repository's pinned `actions/cache` v6. Blacksmith runners route that action to Blacksmith's cache backend automatically. Sticky disks are Linux-only and are not used.
+The [desktop-ffmpeg action](../.github/actions/desktop-ffmpeg/action.yml) restores a minimal FFmpeg JAR for Linux x64/ARM64, Windows x64/ARM64 or macOS x64/ARM64. Its Actions cache key contains the runner OS and architecture, the compiler identity (Apple clang on macOS, the Visual Studio version on Windows; Linux uses the container image pinned in `config.json`), the JavaCPP platform and `hashFiles` over `scripts/ffmpeg/**`, the action and the Linux audio-library verifier. It uses the repository's pinned `actions/cache` v6.
 
 Every desktop CI and packaging job runs the action before Gradle. A miss installs the platform toolchain, builds FFmpeg and runs the existing ABI, component and JNI probes, then saves the JAR, checksums and exact source bundle unless the run is a pull request. A hit skips the toolchain installers and build. The action exports the absolute JAR path as `METROLIST_FFMPEG_JAR`; Gradle repackages that file and fails if it is missing. A CI desktop task without that variable fails with an instruction to run the action. Local and source builds outside CI, including AUR and Flatpak recipes, use Bytedeco's Maven FFmpeg by default. Windows ARM64 keeps its existing BtbN/JNI source-build path.
 
@@ -68,21 +68,19 @@ After an FFmpeg update, test the packages on every platform, including Native Im
 
 ## Runners
 
-Android release packaging uses 8 vCPUs for compilation and R8; debug verification uses 4. Linux packaging uses 4 vCPUs on x64 and 8 on ARM64. Windows x64 packaging uses 4. Windows ARM64 packages natively on GitHub's `windows-11-arm` runner; the `WINDOWS_ARM64_RUNNER` repository variable selects a larger native runner. macOS packaging and iOS use 6, with bounded iOS workers. iOS release links the device framework in its own step before Xcode packaging; the simulator and device frameworks target different architectures and cannot share a link.
+Workflows run on GitHub-hosted runners: `ubuntu-latest` for x64 Linux jobs, `ubuntu-24.04-arm` for Linux ARM64 jobs, `windows-2025` for Windows x64 jobs, `macos-15` for macOS jobs and `xcode-27` for iOS jobs, which need Xcode 27.1. Windows ARM64 packages natively on GitHub's `windows-11-arm` runner; the `WINDOWS_ARM64_RUNNER` repository variable selects a different native runner. macOS x64 packaging can use `macos-15-intel` when selected by the workflow input or repository variable. iOS release links the device framework in its own step before Xcode packaging; the simulator and device frameworks target different architectures and cannot share a link.
 
-## Blacksmith scheduling
+## Runner selection
 
-Scheduled Nightly jobs opt into [Flex scheduling](https://docs.blacksmith.sh/blacksmith-runners/flex-scheduling). The reusable build workflows default to standard scheduling, so PR checks, stable releases and manual builds keep on-demand runners. Each queued Flex job can take up to 24 hours to start; the workflow's dependent stages can extend the total wait beyond a day.
-
-Use [right-sizing](https://docs.blacksmith.sh/blacksmith-runners/rightsizing) metrics before changing runner sizes. Review the last seven days with `blacksmith jobs diagnose rightsize --org MetrolistGroup --repo MetrolistGroup/Metrolist --since 7d --objective cost`. Keep runner sizes when no safe downsizing is recommended. Speed recommendations can increase cost and need a separate decision. New Apple nightly jobs need their own run history before right-sizing them.
+CI, stable releases and manual builds use the same GitHub-hosted runner labels. When changing runner labels, keep architecture and OS requirements explicit (for example Linux ARM64 and Windows ARM64 native runners) and verify with a real run.
 
 ## Native Image runners
 
-Native jobs run for nightlies, stable releases and manual dispatch, never for PRs. Linux x64, Linux ARM64 and Windows x64 use 8 vCPUs for the builder's peak of about 10 GiB; macOS ARM64 uses the 6-vCPU Apple Silicon tier. Native Image gets a 12 GiB heap and two compiler threads, and Gradle always finishes before Native Image starts. The workflow caches only checksum-verified GraalVM archives. Its Gradle restore is read-only, and images, traces and profiles are never cached. See [Native Image](desktop-native-image.md).
+Native jobs run for nightlies, stable releases and manual dispatch, never for PRs. Linux x64, Linux ARM64 and Windows x64 use GitHub-hosted runners sized by the selected runner label; macOS ARM64 uses `macos-15`. Native Image gets a 12 GiB heap and two compiler threads, and Gradle always finishes before Native Image starts. The workflow caches only checksum-verified GraalVM archives. Its Gradle restore is read-only, and images, traces and profiles are never cached. See [Native Image](desktop-native-image.md).
 
 ## macOS x64 packaging on Apple Silicon
 
-The x64 DMG job defaults to `blacksmith-6vcpu-macos-15`, the same Apple Silicon runner as the arm64 job. Gradle, Kotlin compilation and ProGuard use the runner's native JDK. The job passes `-Pmetrolist.desktop.arch=x86_64` to select x64 SQLite, FFmpeg, JNA, WebView and Skiko natives, and `-Pmetrolist.desktop.javaHome=<x64 JDK>` to select the packaging JDK. Compose's [application `javaHome`](https://kotlinlang.org/docs/multiplatform/compose-native-distribution.html#specifying-jdk-version) supplies jlink, jpackage and the bundled runtime, which run under Rosetta. The build validates the packaging JDK's architecture instead of requiring an x64 Gradle JVM.
+The x64 DMG job defaults to `macos-15`, the same Apple Silicon runner as the arm64 job. Gradle, Kotlin compilation and ProGuard use the runner's native JDK. The job passes `-Pmetrolist.desktop.arch=x86_64` to select x64 SQLite, FFmpeg, JNA, WebView and Skiko natives, and `-Pmetrolist.desktop.javaHome=<x64 JDK>` to select the packaging JDK. Compose's [application `javaHome`](https://kotlinlang.org/docs/multiplatform/compose-native-distribution.html#specifying-jdk-version) supplies jlink, jpackage and the bundled runtime, which run under Rosetta. The build validates the packaging JDK's architecture instead of requiring an x64 Gradle JVM.
 
 Compose filters Skiko natives by the daemon's architecture. For macOS packages built on another architecture, the task that trims release JARs selects Skiko's target libraries and checksums, preserves metadata and prefixes the JAR name with `metrolist-` so Compose packages those natives intact.
 

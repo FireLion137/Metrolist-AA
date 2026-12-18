@@ -59,9 +59,10 @@ on:
 jobs:
   package:
     name: ${{ matrix.arch }} ZIP
-    # Blacksmith has no Windows ARM64 runners; GitHub's native one avoids cross-building the runtime and launcher.
-    runs-on: ${{ matrix.arch == 'arm64' && (inputs.test-signing-version && 'windows-11-arm' || vars.WINDOWS_ARM64_RUNNER || 'windows-11-arm') || (inputs.test-signing-version && 'windows-2025' || 'blacksmith-4vcpu-windows-2025') }}
-    timeout-minutes: ${{ matrix.arch == 'arm64' && 60 || 30 }}
+    # Use GitHub's native Windows ARM64 runner to avoid cross-building the runtime and launcher.
+    runs-on: ${{ matrix.arch == 'arm64' && (inputs.test-signing-version && 'windows-11-arm' || vars.WINDOWS_ARM64_RUNNER || 'windows-11-arm') || (inputs.test-signing-version && 'windows-2025' || 'windows-2025') }}
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 120 || 60 }}
+
     strategy:
       fail-fast: false
       # Per-architecture values are expressions: include entries would add jobs for architectures left out.
@@ -219,7 +220,8 @@ jobs:
 
       - name: Remove the duplicate jpackage version from the ARM64 launcher
         if: inputs.test-signing-version != '' && matrix.arch == 'arm64'
-        timeout-minutes: 2
+        timeout-minutes: 4
+
         shell: pwsh
         run: |
           npm ci --prefix scripts/build_windows_launcher --ignore-scripts --no-audit --no-fund
@@ -287,7 +289,8 @@ jobs:
       - name: Smoke test Windows portable package
         if: inputs.run-verification
         id: smoke
-        timeout-minutes: 3
+        timeout-minutes: 6
+
         shell: pwsh
         run: python scripts/desktop_smoke.py "$env:PACKAGE_ZIP" --output "$env:RUNNER_TEMP/desktop-smoke"
 

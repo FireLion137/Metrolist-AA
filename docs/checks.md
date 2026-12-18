@@ -78,4 +78,4 @@ Android runs ktlint, lint and unit tests, and PRs also assemble the debug APK. D
 
 ARM64 desktop, Windows JVM packaging, Arch builds, Flatpak validation and packaged launch checks run only through manual workflows or releases. Dispatch `build-desktop.yml`, `verify-aur-package.yml` or `verify-repository-checks.yml` when you change their inputs. Run `python3 -m unittest discover -s .github/tests` and `actionlint` after workflow edits.
 
-Runner sizes, Blacksmith scheduling, cache rules and the release gate are in [build-performance.md](build-performance.md).
+Runner selection, cache rules and the release gate are in [build-performance.md](build-performance.md).
