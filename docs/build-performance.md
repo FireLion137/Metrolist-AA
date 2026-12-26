@@ -20,7 +20,8 @@ Packaging jobs always keep the macOS architecture inspection, APK signature chec
 
 Workflows use the pinned upstream `actions/cache` and Gradle setup actions on GitHub-hosted runners. Keep the pinned upstream actions. Preserve these rules when changing workflows:
 
-- Verification builds use `-Pmetrolist.sourceRevision=` to avoid invalidating Kotlin compilation on every commit. Published packages keep the real revision. On iOS, clear it only for backend tests, not the Xcode archive.
+- Stable apps use the declared version. Only nightly builds append the first seven commit characters as version metadata.
+- The [setup-jdk action](../.github/actions/setup-jdk/action.yml) downloads each JDK 25 archive from its release URL, checks its SHA-256 and caches it from main. It does not query api.adoptium.net. New Java updates are not picked up automatically: change the URL and checksum together, along with `gradle/gradle-daemon-jvm.properties`, `scripts/deps.sh` and the Flatpak manifest.
 - Give each distinct task graph its own `prepare-ci-gradle` cache scope. Android debug and release, and iOS tests and packaging, must not overwrite each other's caches.
 - Do not persist the configuration cache for builds that read credentials during configuration, including Android debug and iOS jobs. Release Android and desktop packaging use `--no-configuration-cache` to avoid serializing secrets into a cache entry.
 - Pull requests may restore caches but must not save them. Keep native cache keys specific to runner architecture, OS and toolchain. iOS caches `~/.konan` separately for tests and packaging, with a dependency fingerprint so changed dependencies can save an updated cache. Fallback restores must keep the full OS, architecture, Kotlin, Xcode and task-graph prefix. Releases reuse verified tests through the gate; manual IPA builds run tests and packaging. Windows caches NuGet packages by SDK and project dependencies. Rust toolchain caches include the pinned version, OS and architecture. Linux WebView compilation keys include the actual distribution and native library versions.
@@ -100,4 +101,13 @@ The build uses Kotlin and the Compose compiler 2.5.0. Kotlin 2.5 [disables](http
 
 Room 3 requires KSP with Kotlin code generation ([Room 3 release notes](https://developer.android.com/jetpack/androidx/releases/room3#3.0.3)). [KSP2](https://github.com/google/ksp/blob/2.3.15/docs/ksp2.md) runs separately from the Kotlin compiler. Room KSP runs only in shared production source sets; `androidApp` does not apply KSP.
 
-Kotlin's [release-cache options](https://kotlinlang.org/docs/native-improving-compilation-time.html#enable-caches-for-release-binaries) trade some compiler optimizations for build speed.
+Kotlin's [release-cache options](https://kotlinlang.org/docs/native-improving-compilation-time.html#enable-caches-for-release-binaries) compile each dependency once into `~/.konan` and give up optimization across module boundaries. Kotlin 2.5.0 needs both `kotlin.native.binary.enableReleaseBinaryCache=true` and `kotlin.internal.native.enableReleaseBinaryCache=true`. Without the second one, every iOS release link optimizes the whole program again. The second one is an internal property, so Gradle prints a warning about it; check that it still exists when updating Kotlin. CI keeps these caches in its Kotlin/Native cache. A new Kotlin or Xcode version starts without them, so the first iOS build after one takes about twice as long.
+
+## JVM compilation and daemon tuning
+
+- `gradle.properties` and the CI Gradle workflows reserve 512 MB of JIT code cache (`-XX:ReservedCodeCacheSize=512m`) so in-process Kotlin, KSP, R8 and lint do not fill HotSpot's 240 MB default code cache and trigger repeated code-cache full GCs.
+- `gradle.properties` enables `org.gradle.configuration-cache.parallel=true` to parallelize configuration-cache serialization and loading.
+- `shared`, `androidApp` and `desktopApp` disable Compose trace markers (`includeTraceMarkers = false`) while keeping source information enabled for stack trace mapping.
+- `generateResourceAccessorsForCommonMain` packs `(catalogIndex, offset, size)` resource triples into ASCII VLQ string literals and delegates through shared `lazyString` and `lazyPlurals` helpers instead of emitting one `by lazy { ... }` lambda and integer vararg list per resource.
+- `shared` and `androidApp` detect non-empty locale string catalogs with a streaming StAX reader instead of DOM-parsing every `strings.xml` during configuration, and `desktopApp` skips resolving its packaging JDK toolchain on Android-only builds.
+- Do not enable Kotlin's `-Xbackend-threads` greater than 1 on Kotlin 2.5.0: `org.jetbrains.kotlin.codegen.inline.InlineCache` stores class bytes in an unsynchronized `SLRUMap` and throws `ArrayIndexOutOfBoundsException` during concurrent inline code generation.

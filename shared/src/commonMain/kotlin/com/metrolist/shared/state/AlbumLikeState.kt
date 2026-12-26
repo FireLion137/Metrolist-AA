@@ -9,8 +9,8 @@ import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.AlbumArtistMap
 import com.metrolist.shared.db.entities.AlbumEntity
-import com.metrolist.shared.db.entities.ArtistEntity
 import com.metrolist.shared.db.storeAlbumArtists
+import com.metrolist.shared.db.storeArtist
 import com.metrolist.shared.db.withDatabaseTransaction
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.SongItem
@@ -22,9 +22,16 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,6 +46,21 @@ object AlbumLikeState {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _inFlightAlbumIds = MutableStateFlow<Set<String>>(emptySet())
     val inFlightAlbumIds = _inFlightAlbumIds.asStateFlow()
+
+    /** One shared query, so a screen full of album badges does not query the database per album. */
+    val likedAlbumIds: StateFlow<Set<String>> =
+        flow {
+            emitAll(
+                KoinPlatform
+                    .getKoin()
+                    .get<MusicDatabase>()
+                    .dao()
+                    .bookmarkedAlbumIds(),
+            )
+        }.map { it.toSet() }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     fun albumLiked(albumId: String): Flow<Boolean> =
         KoinPlatform
@@ -164,16 +186,7 @@ internal suspend fun MusicDatabase.toggleAlbumLiked(
                     dao.clearAlbumArtists(album.id)
                     album.artists.distinctBy { it.id?.takeIf(String::isNotBlank) ?: it.name }.forEachIndexed { index, artist ->
                         val artistId = artist.id?.takeIf { it.isNotBlank() } ?: "LA:${album.id}:$index"
-                        val stored = dao.getArtistById(artistId)
-                        dao.upsert(
-                            stored?.copy(name = artist.name, thumbnailUrl = artist.thumbnail ?: stored.thumbnailUrl)
-                                ?: ArtistEntity(
-                                    id = artistId,
-                                    name = artist.name,
-                                    thumbnailUrl = artist.thumbnail,
-                                    isLocal = artist.id.isNullOrBlank(),
-                                ),
-                        )
+                        dao.storeArtist(artistId, artist)
                         dao.upsert(AlbumArtistMap(album.id, artistId, index))
                     }
                 }
