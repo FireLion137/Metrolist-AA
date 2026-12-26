@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.metrolist.android.R
-import com.metrolist.shared.api.isLiveLyricsVideo
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.db.entities.LyricsEntity
 import com.metrolist.shared.model.LyricsEntry
@@ -160,7 +159,6 @@ internal class AutomotiveLyrics(
                         duration = song.duration?.takeIf { it > 0L }?.times(1000L),
                         album = song.album?.name,
                         isVideoContext = isVideo,
-                        preferVideoProviders = isLiveLyricsVideo(song.musicVideoType, song.title),
                     )
             }?.lyrics?.takeUnless { it == LyricsEntity.LYRICS_NOT_FOUND }
         val entries = withContext(Dispatchers.Default) { raw?.let(LyricsUtils::parseLyrics).orEmpty() }
