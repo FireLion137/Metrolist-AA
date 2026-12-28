@@ -75,11 +75,11 @@ import com.metrolist.shared.ui.components.CollectionHeaderNavigation
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.GroupedListItem
 import com.metrolist.shared.ui.components.InlineSearchRow
-import com.metrolist.shared.ui.components.LazyListScrollbar
 import com.metrolist.shared.ui.components.MixingAnalysisLabel
 import com.metrolist.shared.ui.components.PlaylistHeader
 import com.metrolist.shared.ui.components.PlaylistHeaderActions
 import com.metrolist.shared.ui.components.ReorderMenu
+import com.metrolist.shared.ui.components.ScrollableListBox
 import com.metrolist.shared.ui.components.ScrollingAddButton
 import com.metrolist.shared.ui.components.SongListItem
 import com.metrolist.shared.ui.components.mediumCollectionArtworkSize
@@ -221,8 +221,8 @@ fun PlaylistContent(
     onAddSong: (() -> Unit)? = null,
     /** Opens the transition editor for a pair; non-null only while a mixed playlist is shown in its own order. */
     onEditTransition: ((SongItem, SongItem) -> Unit)? = null,
-    /** Shows the Mix toggle in the header, for playlists whose queue can be mixed. */
-    canMix: Boolean = false,
+    /** The id Mix stores this playlist under, for playlists whose queue can be mixed. Shows the Mix toggle in the header. */
+    mixingPlaylistId: String? = null,
 ) {
     val currentSongIdState = rememberUpdatedState(currentSongId)
     val currentQueueItemIdState = rememberUpdatedState(currentQueueItemId)
@@ -322,12 +322,12 @@ fun PlaylistContent(
 
     val showPlayback = displayedSongs.isNotEmpty()
     val onAddToLibrary = onFavorite.takeUnless { playlist?.isEditable == true || playlist?.isLocal == true }
-    val isMixed = Automix.isSupported && playlist?.id?.let(MixedPlaylists::isMixed) == true
+    val isMixed = Automix.isSupported && mixingPlaylistId?.let(MixedPlaylists::isMixed) == true
     val onMixedChange: ((Boolean) -> Unit)? =
-        playlist?.id?.takeIf { canMix && Automix.isSupported && (isMixed || artworkSongs.size > 1) }?.let { id ->
+        mixingPlaylistId?.takeIf { Automix.isSupported && (isMixed || artworkSongs.size > 1) }?.let { id ->
             { mixed -> MixedPlaylists.setMixed(id, mixed) }
         }
-    val transitions = if (isMixed && onEditTransition != null) rememberMixingTransitions(playlist?.id, enabled = true) else emptyMap()
+    val transitions = if (isMixed && onEditTransition != null) rememberMixingTransitions(mixingPlaylistId, enabled = true) else emptyMap()
     val tempos = if (isMixed) rememberSongTempos(remember(songs) { songs.map(SongItem::id) }) else emptyMap()
 
     fun transitionChip(index: Int): (@Composable () -> Unit)? {
@@ -576,7 +576,8 @@ fun PlaylistContent(
                                             emptyContent()
                                         }
                                     } else {
-                                        Box(
+                                        ScrollableListBox(
+                                            state = activeListState,
                                             modifier = Modifier.weight(1f).fillMaxWidth(),
                                         ) {
                                             DragScrollableColumn(
@@ -667,10 +668,6 @@ fun PlaylistContent(
                                                     }
                                                 }
                                             }
-                                            LazyListScrollbar(
-                                                state = activeListState,
-                                                modifier = Modifier.align(Alignment.CenterEnd),
-                                            )
                                         }
                                     }
                                 }
@@ -678,7 +675,7 @@ fun PlaylistContent(
                         )
                     }
                 } else {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    ScrollableListBox(activeListState, Modifier.fillMaxSize(), contentPadding) {
                         DragScrollableColumn(
                             state = activeListState,
                             // Detaching a desktop scroll handler also cancels its child reorder gesture.
@@ -879,10 +876,6 @@ fun PlaylistContent(
                                 Spacer(if (isSearchOpen) Modifier.fillParentMaxHeight() else Modifier.height(32.dp))
                             }
                         }
-                        LazyListScrollbar(
-                            state = activeListState,
-                            modifier = Modifier.align(Alignment.CenterEnd).padding(contentPadding),
-                        )
                     }
                 }
             }
